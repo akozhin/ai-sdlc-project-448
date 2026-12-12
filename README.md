@@ -7,22 +7,26 @@
 Учебный проект Хекслета: https://ru.hexlet.io/programs/ai-sdlc
 Как это должно работать: https://files.hexlet.app/a/op3ue1
 
+[Открыть симулятор на GitHub Pages](https://akozhin.github.io/ai-sdlc-project-448/).
+
 ## Стек
 
-- JavaScript
+- TypeScript, React, Mantine и Vite
+- Node.js 26 для локальной сборки и проверок
 
 ## Установка
-
-<!-- Опишите установку: клонирование, зависимости, переменные окружения -->
 
 ```bash
 git clone https://github.com/akozhin/ai-sdlc-project-448.git
 cd ai-sdlc-project-448
+make setup
 ```
 
 ## Использование
 
-<!-- Добавьте примеры запуска и запись asciinema — именно это смотрит работодатель -->
+Запустите `make dev` и откройте адрес из вывода Vite. Выберите сотрудника и сервис, чтобы увидеть решение и его источники. Для проверки выберите Анну Белову и «Учёт».
+
+Локальные проверки запускаются командами `make test`, `make lint` и `make lint-arch`.
 
 ---
 
