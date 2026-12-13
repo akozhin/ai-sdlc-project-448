@@ -167,3 +167,93 @@ describe("временные разрешения", () => {
     expect(outside).toEqual({ granted: true, sources: [{ kind: "direct", permissionId: "p1" }] });
   });
 });
+
+describe("досрочный отзыв", () => {
+  it.each([
+    ["08:59", false],
+    ["09:00", true],
+    ["14:59", true],
+    ["15:00", false],
+    ["15:01", false],
+  ])("сохраняет историю прямого разрешения, проверка в %s", (time, granted) => {
+    const permission = {
+      id: "p5",
+      subject: { type: "user" as const, id: "vera" },
+      serviceId: "ledger",
+      ...interval,
+      revokedAt: "2026-03-01T15:00:00.000Z",
+    };
+
+    const result = calculateAccess(
+      { ...config, permissions: [permission] },
+      { userId: "vera", serviceId: "ledger", at: new Date(`2026-03-01T${time}:00Z`) },
+    );
+
+    expect(result).toEqual({
+      granted,
+      sources: granted ? [{ kind: "direct", permissionId: "p5" }] : [],
+    });
+  });
+});
+
+describe("досрочный отзыв при нескольких источниках", () => {
+  const revokedAt = "2026-03-01T15:00:00.000Z";
+  const before = new Date("2026-03-01T14:59:00Z");
+  const boundary = new Date(revokedAt);
+
+  it("оставляет второй прямой и затем групповой источник в прежнем порядке", () => {
+    const mixed: Config = {
+      ...config,
+      permissions: [
+        config.permissions[1],
+        {
+          id: "p5",
+          subject: { type: "user", id: "anna" },
+          serviceId: "ledger",
+          ...interval,
+          revokedAt,
+        },
+        {
+          id: "p6",
+          subject: { type: "user", id: "anna" },
+          serviceId: "ledger",
+          startsAt: "2026-03-01T13:00:00.000Z",
+          expiresAt: "2026-03-01T17:00:00.000Z",
+        },
+      ],
+    };
+    const query = { userId: "anna", serviceId: "ledger" };
+    const idsAt = (at: Date) =>
+      calculateAccess(mixed, { ...query, at }).sources.map(({ permissionId }) => permissionId);
+
+    expect(idsAt(before)).toEqual(["p5", "p6", "p2"]);
+    expect(idsAt(boundary)).toEqual(["p6", "p2"]);
+    expect(idsAt(new Date("2026-03-01T17:00:00Z"))).toEqual(["p2"]);
+    expect(idsAt(before)).toEqual(["p5", "p6", "p2"]);
+  });
+
+  it("исключает отозванный групповой источник у всех участников", () => {
+    const mixed: Config = {
+      ...config,
+      permissions: [
+        config.permissions[3],
+        {
+          id: "p5",
+          subject: { type: "group", id: "support" },
+          serviceId: "mail",
+          ...interval,
+          revokedAt,
+        },
+      ],
+    };
+    const check = (userId: string, at: Date) =>
+      calculateAccess(mixed, { userId, serviceId: "mail", at });
+
+    const group = { kind: "group", permissionId: "p5", groupId: "support" };
+    const direct = { kind: "direct", permissionId: "p4" };
+    expect(check("anna", before)).toEqual({ granted: true, sources: [direct, group] });
+    expect(check("boris", before)).toEqual({ granted: true, sources: [group] });
+    expect(check("anna", boundary)).toEqual({ granted: true, sources: [direct] });
+    expect(check("boris", boundary)).toEqual({ granted: false, sources: [] });
+  });
+});

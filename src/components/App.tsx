@@ -25,6 +25,7 @@ export const App = () => {
     setEvaluationTime,
     checkAccess,
     grantPermission,
+    removePermission,
     revokePermission,
     exportJson,
     importJson,
@@ -89,7 +90,12 @@ export const App = () => {
             </List>
           )}
         </Paper>
-        <PermissionsPanel config={config} onGrant={grantPermission} onRevoke={revokePermission} />
+        <PermissionsPanel
+          config={config}
+          onGrant={grantPermission}
+          onRemove={removePermission}
+          onRevoke={revokePermission}
+        />
         <ConfigTransfer exportJson={exportJson} onImport={importJson} />
       </Stack>
     </Container>

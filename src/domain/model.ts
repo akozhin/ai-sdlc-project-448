@@ -9,8 +9,8 @@ export type Subject = { type: "user" | "group"; id: string };
 export type PermissionInterval = { startsAt: string; expiresAt: string };
 
 export type Permission = { id: string; subject: Subject; serviceId: string } & (
-  | PermissionInterval
-  | { startsAt?: never; expiresAt?: never }
+  | (PermissionInterval & { revokedAt?: string })
+  | { startsAt?: never; expiresAt?: never; revokedAt?: never }
 );
 
 export type Config = {

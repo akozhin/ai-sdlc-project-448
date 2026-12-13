@@ -1,4 +1,4 @@
-import type { Config, Permission } from "./model";
+import type { Config, Permission, PermissionInterval } from "./model";
 
 export type AccessQuery = {
   userId: string;
@@ -13,8 +13,15 @@ export type AccessSource =
 
 export type AccessResult = { granted: boolean; sources: AccessSource[] };
 
-const isActive = ({ startsAt, expiresAt }: Permission, at: number): boolean =>
-  startsAt === undefined || (Date.parse(startsAt) <= at && at < Date.parse(expiresAt));
+export const isWithinPermissionInterval = (
+  { startsAt, expiresAt }: PermissionInterval,
+  at: number,
+): boolean => Date.parse(startsAt) <= at && at < Date.parse(expiresAt);
+
+const isActive = (permission: Permission, at: number): boolean =>
+  permission.startsAt === undefined ||
+  (isWithinPermissionInterval(permission, at) &&
+    (permission.revokedAt === undefined || at < Date.parse(permission.revokedAt)));
 
 export const calculateAccess = (config: Config, query: AccessQuery): AccessResult => {
   const user = config.users.find((candidate) => candidate.id === query.userId);

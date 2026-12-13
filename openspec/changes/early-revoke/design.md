@@ -2,7 +2,7 @@
 
 ## Context
 
-Сейчас `useSimulator.revokePermission` вызывает `removePermission` и стирает запись. Расчёт в `src/domain/access.ts` использует явный `at`. Файл и хранилище браузера читаются одним парсером. Основания решений — письмо в [предложении](proposal.md), [ADR-001](../../../docs/adr/001-time-representation.md), [архитектура](../../../docs/architecture.md) и [требования СБ](../../../docs/security-requirements.md).
+Сейчас `useSimulator.revokePermission` вызывает `removePermission` и стирает запись. Расчёт в `src/domain/access.ts` использует явный `at`. Файл и хранилище браузера читаются одним парсером. Основания решений — письмо в [предложении](proposal.md), ADR-001 в `docs/adr/001-time-representation.md`, `docs/architecture.md` и `docs/security-requirements.md`.
 
 ## Goals / Non-Goals
 

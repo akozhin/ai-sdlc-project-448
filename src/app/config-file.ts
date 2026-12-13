@@ -1,5 +1,5 @@
 import type { Config, Group, Permission, Service, User } from "../domain/model";
-import { readStoredInterval } from "./time";
+import { readStoredInterval, readStoredRevocation } from "./time";
 
 // Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
 //   {
@@ -11,6 +11,7 @@ import { readStoredInterval } from "./time";
 //   }
 // У временного разрешения есть две необязательные для формата границы startsAt и expiresAt в UTC.
 // Они приходят парой, точность до минуты. Отсутствие обеих означает постоянное разрешение.
+// Поле revokedAt допускается у временного разрешения и содержит минуту UTC внутри срока.
 // Идентификаторы внутри списка уникальны. Разрешения и участие в группах ссылаются на
 // существующие записи, иначе файл отвергается целиком. Неизвестные поля игнорируются: новые
 // поля добавляются как необязательные, версия растёт только при несовместимой правке.
@@ -109,6 +110,14 @@ const readPermission = (item: Json, where: string, errors: string[]): Permission
     subject: { type: subject.type, id: readText(subject, "id", `${where}.subject`, errors) },
     serviceId: readText(item, "serviceId", where, errors),
   };
+  if (item.revokedAt !== undefined) {
+    const revokedAt = interval && readStoredRevocation(interval, item.revokedAt);
+    if (interval && revokedAt) {
+      return { ...permission, ...interval, revokedAt };
+    }
+    errors.push(`${where}: revokedAt требует минуту UTC в пределах срока разрешения`);
+    return null;
+  }
   return interval ? { ...permission, ...interval } : permission;
 };
 

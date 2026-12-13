@@ -3,16 +3,18 @@ import { calculateAccess } from "../domain/access";
 import type { AccessResult } from "../domain/access";
 import type { Config, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
-import { addPermission, removePermission } from "./permissions";
+import { addPermission, removePermission, revokeTemporaryPermission } from "./permissions";
+import type { EarlyRevokeResult } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
 import { formatLocalMinute, parseLocalMinute, readLocalInterval } from "./time";
 
-export { formatPermissionInterval } from "./time";
+export { formatPermissionDate, formatPermissionInterval } from "./time";
 
 export type { AccessResult, AccessSource } from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
 
 export type GrantResult = "granted" | "exists" | "invalid-interval";
+export type RevokeResult = EarlyRevokeResult["status"];
 export type LocalInterval = { startsAt: string; expiresAt: string };
 export type ImportResult = { ok: true } | { ok: false; errors: string[] };
 
@@ -27,7 +29,8 @@ export type Simulator = {
   setEvaluationTime: (value: string) => void;
   checkAccess: (userId: string, serviceId: string) => AccessResult | null;
   grantPermission: (subject: Subject, serviceId: string, interval: LocalInterval) => GrantResult;
-  revokePermission: (permissionId: string) => void;
+  removePermission: (permissionId: string) => void;
+  revokePermission: (permissionId: string, localMinute: string) => RevokeResult;
   /** Текст файла экспорта для текущей конфигурации. */
   exportJson: () => string;
   /** Проверяет файл целиком. При ошибке конфигурация не меняется, при успехе заменяется и сохраняется. */
@@ -80,7 +83,14 @@ export const useSimulator = (): Simulator => {
       replace(next);
       return "granted";
     },
-    revokePermission: (permissionId) => replace(removePermission(config, permissionId)),
+    removePermission: (permissionId) => replace(removePermission(config, permissionId)),
+    revokePermission: (permissionId, localMinute) => {
+      const result = revokeTemporaryPermission(config, permissionId, localMinute || evaluationTime);
+      if (result.status === "revoked") {
+        replace(result.config);
+      }
+      return result.status;
+    },
     exportJson: () => exportConfig(config),
     importJson: (text) => {
       const result = parseConfigFile(text);

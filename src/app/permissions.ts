@@ -1,4 +1,6 @@
+import { isWithinPermissionInterval } from "../domain/access";
 import type { Config, Permission, PermissionInterval, Subject } from "../domain/model";
+import { parseLocalMinute } from "./time";
 
 const sameSubject = (left: Subject, right: Subject): boolean =>
   left.type === right.type && left.id === right.id;
@@ -45,3 +47,38 @@ export const removePermission = (config: Config, permissionId: string): Config =
   ...config,
   permissions: config.permissions.filter(({ id }) => id !== permissionId),
 });
+
+export type EarlyRevokeResult =
+  | { status: "revoked"; config: Config }
+  | { status: "not-temporary" | "already-revoked" | "outside-interval" | "invalid-time" };
+
+export const revokeTemporaryPermission = (
+  config: Config,
+  permissionId: string,
+  localMinute: string,
+): EarlyRevokeResult => {
+  const permission = config.permissions.find(({ id }) => id === permissionId);
+  if (!permission || permission.startsAt === undefined) {
+    return { status: "not-temporary" };
+  }
+  if (permission.revokedAt !== undefined) {
+    return { status: "already-revoked" };
+  }
+  const at = parseLocalMinute(localMinute);
+  if (!at) {
+    return { status: "invalid-time" };
+  }
+  if (!isWithinPermissionInterval(permission, at.getTime())) {
+    return { status: "outside-interval" };
+  }
+
+  return {
+    status: "revoked",
+    config: {
+      ...config,
+      permissions: config.permissions.map((item) =>
+        item === permission ? { ...permission, revokedAt: at.toISOString() } : item,
+      ),
+    },
+  };
+};
