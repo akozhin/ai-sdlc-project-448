@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { calculateAccess } from "../domain/access";
-import type { AccessResult } from "../domain/access";
+import { evaluateAccess } from "../domain/access";
+import type { AccessAssessment } from "../domain/access";
 import type { Config, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
 import { addPermission, removePermission, revokeTemporaryPermission } from "./permissions";
@@ -10,7 +10,12 @@ import { formatLocalMinute, parseLocalMinute, readLocalInterval } from "./time";
 
 export { formatPermissionDate, formatPermissionInterval } from "./time";
 
-export type { AccessResult, AccessSource } from "../domain/access";
+export type {
+  AccessExplanationItem,
+  AccessResult,
+  AccessSource,
+  PermissionStatus,
+} from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
 
 export type GrantResult = "granted" | "exists" | "invalid-interval";
@@ -27,7 +32,7 @@ export type Simulator = {
   selectGroup: (groupId: string) => void;
   evaluationTime: string;
   setEvaluationTime: (value: string) => void;
-  checkAccess: (userId: string, serviceId: string) => AccessResult | null;
+  checkAccess: (userId: string, serviceId: string) => AccessAssessment | null;
   grantPermission: (subject: Subject, serviceId: string, interval: LocalInterval) => GrantResult;
   removePermission: (permissionId: string) => void;
   revokePermission: (permissionId: string, localMinute: string) => RevokeResult;
@@ -69,7 +74,7 @@ export const useSimulator = (): Simulator => {
     setEvaluationTime,
     checkAccess: (userId, serviceId) => {
       const at = parseLocalMinute(evaluationTime);
-      return at ? calculateAccess(config, { userId, serviceId, at }) : null;
+      return at ? evaluateAccess(config, { userId, serviceId, at }) : null;
     },
     grantPermission: (subject, serviceId, { startsAt, expiresAt }) => {
       const interval = readLocalInterval(startsAt, expiresAt);
