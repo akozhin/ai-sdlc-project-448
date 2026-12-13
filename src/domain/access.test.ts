@@ -301,4 +301,25 @@ describe("объяснение доступа", () => {
       sources: result.sources,
     });
   });
+
+  it.each([
+    ["08:59", "pending"],
+    ["18:00", "expired"],
+  ])("объясняет единственный неактивный источник в %s и отказывает в доступе", (time, status) => {
+    const temporary: Config = {
+      ...config,
+      permissions: [
+        { id: "p6", subject: { type: "group", id: "support" }, serviceId: "ledger", ...interval },
+      ],
+    };
+    const query = { userId: "boris", serviceId: "ledger", at: new Date(`2026-03-01T${time}:00Z`) };
+    const result = evaluateAccess(temporary, query);
+    expect(result.explanation.map((item) => [item.source.permissionId, item.status])).toEqual([
+      ["p6", status],
+    ]);
+    expect(result.explanation.filter((item) => item.status === "active")).toEqual([]);
+    expect(result.sources).toEqual([]);
+    expect(result.granted).toBe(false);
+    expect(calculateAccess(temporary, query)).toEqual({ granted: false, sources: [] });
+  });
 });

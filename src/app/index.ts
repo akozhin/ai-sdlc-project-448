@@ -28,6 +28,8 @@ export type Simulator = {
   groupFilterId: string;
   userId: string;
   selectUser: (userId: string) => void;
+  serviceId: string;
+  selectService: (serviceId: string) => void;
   visibleUsers: Config["users"];
   selectGroup: (groupId: string) => void;
   evaluationTime: string;
@@ -55,7 +57,7 @@ const selectionForGroup = (config: Config, groupId: string, userId: string) => (
 export const useSimulator = (): Simulator => {
   const [config, setConfig] = useState<Config>(() => loadConfig(window.localStorage));
   const [evaluationTime, setEvaluationTime] = useState(() => formatLocalMinute(new Date()));
-  const [selection, setSelection] = useState({ groupId: "", userId: "" });
+  const [selection, setSelection] = useState({ groupId: "", userId: "", serviceId: "" });
 
   const replace = (next: Config): void => {
     setConfig(next);
@@ -68,8 +70,13 @@ export const useSimulator = (): Simulator => {
     userId: selection.userId,
     visibleUsers: usersInGroup(config, selection.groupId),
     selectGroup: (groupId) =>
-      setSelection(({ userId }) => selectionForGroup(config, groupId, userId)),
+      setSelection((current) => ({
+        ...current,
+        ...selectionForGroup(config, groupId, current.userId),
+      })),
     selectUser: (userId) => setSelection((current) => ({ ...current, userId })),
+    serviceId: selection.serviceId,
+    selectService: (serviceId) => setSelection((current) => ({ ...current, serviceId })),
     evaluationTime,
     setEvaluationTime,
     checkAccess: (userId, serviceId) => {
@@ -103,9 +110,10 @@ export const useSimulator = (): Simulator => {
         return result;
       }
       const next = result.config;
-      setSelection(({ groupId, userId }) => {
+      setSelection(({ groupId, userId, serviceId }) => {
         const nextGroupId = next.groups.some(({ id }) => id === groupId) ? groupId : "";
-        return selectionForGroup(next, nextGroupId, userId);
+        const nextServiceId = next.services.some(({ id }) => id === serviceId) ? serviceId : "";
+        return { ...selectionForGroup(next, nextGroupId, userId), serviceId: nextServiceId };
       });
       replace(next);
       return { ok: true };

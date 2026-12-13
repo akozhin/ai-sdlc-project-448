@@ -1,5 +1,4 @@
 import { Container, List, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
-import { useState } from "react";
 import { formatPermissionDate, formatPermissionInterval, useSimulator } from "../app";
 import type { AccessExplanationItem, AccessSource, Config, PermissionStatus } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
@@ -33,6 +32,8 @@ export const App = () => {
     groupFilterId,
     userId,
     selectUser,
+    serviceId,
+    selectService,
     visibleUsers,
     selectGroup,
     evaluationTime,
@@ -44,7 +45,6 @@ export const App = () => {
     exportJson,
     importJson,
   } = useSimulator();
-  const [serviceId, setServiceId] = useState("");
 
   const hasSelection = Boolean(userId && serviceId);
   const result = hasSelection ? checkAccess(userId, serviceId) : null;
@@ -78,7 +78,7 @@ export const App = () => {
           label="Сервис"
           data-testid="service-select"
           value={serviceId}
-          onChange={(event) => setServiceId(event.currentTarget.value)}
+          onChange={(event) => selectService(event.currentTarget.value)}
           data={[
             { value: "", label: "Не выбран" },
             ...config.services.map((service) => ({ value: service.id, label: service.name })),
@@ -99,7 +99,9 @@ export const App = () => {
           {result?.granted && (
             <List data-testid="access-sources" mt="sm">
               {result.sources.map((source) => (
-                <List.Item key={source.permissionId}>{describeSource(source, config)}</List.Item>
+                <List.Item key={source.permissionId} data-permission-id={source.permissionId}>
+                  {describeSource(source, config)}
+                </List.Item>
               ))}
             </List>
           )}

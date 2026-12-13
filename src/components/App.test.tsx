@@ -154,7 +154,14 @@ describe("экран объяснения доступа", () => {
     });
   const explanation = () => screen.getByTestId("access-explanation");
   const rows = () => within(explanation()).queryAllByTestId(/^explanation-item-/);
-  const sourceLabels = () => screen.queryByTestId("access-sources")?.textContent ?? "";
+  const sourceIds = () =>
+    within(screen.getByTestId("access-sources"))
+      .getAllByRole("listitem")
+      .map((source) => source.getAttribute("data-permission-id"));
+  const activeIds = () =>
+    rows()
+      .filter((row) => row.dataset.status === "active")
+      .map((row) => row.dataset.testid?.slice("explanation-item-".length));
 
   const grant = async (subject: string, service: string, start: string, end: string) => {
     const events = userEvent.setup();
@@ -208,20 +215,23 @@ describe("экран объяснения доступа", () => {
       expect(direct).toHaveTextContent(label);
       expect(group).toHaveAttribute("data-status", "active");
       expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
-      expect(sourceLabels().includes("Прямое разрешение")).toBe(directActive);
-      const active = rows().filter((row) => row.dataset.status === "active").length;
-      expect(within(screen.getByTestId("access-sources")).getAllByRole("listitem")).toHaveLength(
-        active,
-      );
+      expect(sourceIds()).toEqual(directActive ? ["p6", "p4"] : ["p4"]);
+      expect(sourceIds()).toEqual(activeIds());
     }
     expect(direct).toHaveTextContent("отозвано с 2026-03-06 15:00");
     time("evaluation-time", "");
     expect(explanation()).toHaveTextContent("Укажите момент расчёта");
     expect(rows()).toHaveLength(0);
-    expect(sourceLabels()).toBe("");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
     time("evaluation-time", "14:59");
     expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "active");
+    expect(screen.getByTestId("explanation-item-p6")).toHaveTextContent(
+      "действует. Срок 2026-03-06 09:00 — 2026-03-06 18:00",
+    );
     expect(screen.getByTestId("explanation-item-p6")).not.toHaveTextContent("отозвано");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(sourceIds()).toEqual(["p6", "p4"]);
+    expect(sourceIds()).toEqual(activeIds());
   });
 
   it("показывает окончание и отзыв у групповых разрешений без других источников", async () => {
@@ -235,7 +245,7 @@ describe("экран объяснения доступа", () => {
     time("evaluation-time", "15:00");
     expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "revoked");
     expect(screen.getByTestId("explanation-item-p7")).toHaveAttribute("data-status", "active");
-    expect(sourceLabels()).toBe("Группа «Поддержка»");
+    expect(sourceIds()).toEqual(["p7"]);
 
     time("evaluation-time", "17:59");
     expect(screen.getByTestId("explanation-item-p7")).toHaveAttribute("data-status", "active");
@@ -245,7 +255,7 @@ describe("экран объяснения доступа", () => {
       expect(screen.getByTestId("explanation-item-p7")).toHaveAttribute("data-status", "expired");
       expect(screen.getByTestId("explanation-item-p7")).toHaveTextContent("истекло");
       expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
-      expect(sourceLabels()).toBe("");
+      expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
     }
   });
 
@@ -264,7 +274,7 @@ describe("экран объяснения доступа", () => {
       time("evaluation-time", minute);
       expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", status);
       expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
-      expect(sourceLabels()).toBe("");
+      expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
     }
   });
 
@@ -309,23 +319,65 @@ describe("экран объяснения доступа", () => {
         ["explanation-item-g2", "active"],
         ["explanation-item-g1", "active"],
       ]);
+      expect(sourceIds()).toEqual(activeIds());
     }
     await events.selectOptions(screen.getByTestId("group-filter"), "Разработка");
     expect(screen.queryByTestId("access-explanation")).not.toBeInTheDocument();
   });
 
+  it("сбрасывает отсутствующий сервис после импорта и ждёт нового выбора", async () => {
+    renderApp();
+    await pick("Анна Белова", "Учёт");
+    expect(explanation()).toBeVisible();
+    const events = userEvent.setup();
+    const noLedger = {
+      ...seedConfig,
+      services: seedConfig.services.filter(({ id }) => id !== "ledger"),
+      permissions: seedConfig.permissions.filter(({ serviceId }) => serviceId !== "ledger"),
+    };
+    const load = async (config: Config) => {
+      const file = new File([exportConfig(config)], "config.json", { type: "application/json" });
+      await events.upload(screen.getByTestId("import-input"), file);
+      expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+    };
+
+    await load(noLedger);
+    expect(screen.getByTestId("user-select")).toHaveValue("anna");
+    expect(screen.getByTestId("service-select")).toHaveValue("");
+    expect(screen.queryByTestId("access-explanation")).not.toBeInTheDocument();
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Выберите сотрудника и сервис");
+    await load(seedConfig);
+    expect(screen.getByTestId("service-select")).toHaveValue("");
+    expect(screen.queryByTestId("access-explanation")).not.toBeInTheDocument();
+    await events.selectOptions(screen.getByTestId("service-select"), "Учёт");
+    expect(rows()).toHaveLength(2);
+  });
+
   it("объясняет постоянные права после импорта файла прежнего формата", async () => {
     renderApp();
     const events = userEvent.setup();
-    const previous = new File([exportConfig(seedConfig)], "config-v1.json", {
+    const legacy = {
+      version: 1,
+      users: [{ id: "anna", name: "Анна Белова", groupIds: ["accounting"] }],
+      groups: [{ id: "accounting", name: "Бухгалтерия" }],
+      services: [{ id: "ledger", name: "Учёт" }],
+      permissions: [
+        { id: "p1", subject: { type: "user", id: "anna" }, serviceId: "ledger" },
+        { id: "p2", subject: { type: "group", id: "accounting" }, serviceId: "ledger" },
+      ],
+    };
+    const previous = new File([JSON.stringify(legacy)], "config-v1.json", {
       type: "application/json",
     });
     await events.upload(screen.getByTestId("import-input"), previous);
     expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
     await pick("Анна Белова", "Учёт");
-    for (const minute of ["08:59", "18:00"]) {
-      time("evaluation-time", minute);
-      expect(rows().map((row) => row.dataset.status)).toEqual(["active", "active"]);
+    for (const value of ["2020-01-01T08:59", "2040-12-31T18:00"]) {
+      fireEvent.change(screen.getByTestId("evaluation-time"), { target: { value } });
+      expect(activeIds()).toEqual(["p1", "p2"]);
+      expect(rows()).toHaveLength(2);
+      expect(sourceIds()).toEqual(activeIds());
+      expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
     }
   });
 });
