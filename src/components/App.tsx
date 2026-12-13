@@ -1,7 +1,6 @@
 import { Container, List, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
-import { useState } from "react";
-import { useSimulator } from "../app";
-import type { AccessSource, Config } from "../app";
+import { formatPermissionDate, formatPermissionInterval, useSimulator } from "../app";
+import type { AccessExplanationItem, AccessSource, Config, PermissionStatus } from "../app";
 import { ConfigTransfer } from "./ConfigTransfer";
 import { PermissionsPanel } from "./PermissionsPanel";
 
@@ -13,12 +12,28 @@ const describeSource = (source: AccessSource, config: Config): string => {
   return `Группа «${group?.name ?? source.groupId}»`;
 };
 
+const statusLabels: Record<PermissionStatus, string> = {
+  active: "действует",
+  pending: "ещё не началось",
+  expired: "истекло",
+  revoked: "отозвано",
+};
+
+const describeStatus = ({ permission, status }: AccessExplanationItem): string => {
+  const label = statusLabels[status];
+  return status === "revoked" && permission.revokedAt !== undefined
+    ? `${label} с ${formatPermissionDate(permission.revokedAt)}`
+    : label;
+};
+
 export const App = () => {
   const {
     config,
     groupFilterId,
     userId,
     selectUser,
+    serviceId,
+    selectService,
     visibleUsers,
     selectGroup,
     evaluationTime,
@@ -30,7 +45,6 @@ export const App = () => {
     exportJson,
     importJson,
   } = useSimulator();
-  const [serviceId, setServiceId] = useState("");
 
   const hasSelection = Boolean(userId && serviceId);
   const result = hasSelection ? checkAccess(userId, serviceId) : null;
@@ -64,7 +78,7 @@ export const App = () => {
           label="Сервис"
           data-testid="service-select"
           value={serviceId}
-          onChange={(event) => setServiceId(event.currentTarget.value)}
+          onChange={(event) => selectService(event.currentTarget.value)}
           data={[
             { value: "", label: "Не выбран" },
             ...config.services.map((service) => ({ value: service.id, label: service.name })),
@@ -85,9 +99,44 @@ export const App = () => {
           {result?.granted && (
             <List data-testid="access-sources" mt="sm">
               {result.sources.map((source) => (
-                <List.Item key={source.permissionId}>{describeSource(source, config)}</List.Item>
+                <List.Item key={source.permissionId} data-permission-id={source.permissionId}>
+                  {describeSource(source, config)}
+                </List.Item>
               ))}
             </List>
+          )}
+          {hasSelection && (
+            <Stack data-testid="access-explanation" mt="md" gap="xs">
+              <Title order={2} size="h4">
+                Объяснение доступа
+              </Title>
+              {result === null ? (
+                <Text size="sm">Укажите момент расчёта</Text>
+              ) : result.explanation.length === 0 ? (
+                <Text size="sm">Разрешений для этой пары нет</Text>
+              ) : (
+                <List size="sm">
+                  {result.explanation.map((item) => {
+                    const { source, permission, status } = item;
+                    const interval = formatPermissionInterval(permission);
+                    return (
+                      <List.Item
+                        key={source.permissionId}
+                        data-testid={`explanation-item-${source.permissionId}`}
+                        data-status={status}
+                      >
+                        {describeSource(source, config)} — {describeStatus(item)}
+                        {interval && (
+                          <Text component="span" size="sm" c="dimmed">
+                            . Срок {interval}
+                          </Text>
+                        )}
+                      </List.Item>
+                    );
+                  })}
+                </List>
+              )}
+            </Stack>
           )}
         </Paper>
         <PermissionsPanel

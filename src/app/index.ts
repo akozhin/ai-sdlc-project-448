@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { calculateAccess } from "../domain/access";
-import type { AccessResult } from "../domain/access";
+import { evaluateAccess } from "../domain/access";
+import type { AccessAssessment } from "../domain/access";
 import type { Config, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
 import { addPermission, removePermission, revokeTemporaryPermission } from "./permissions";
@@ -10,7 +10,12 @@ import { formatLocalMinute, parseLocalMinute, readLocalInterval } from "./time";
 
 export { formatPermissionDate, formatPermissionInterval } from "./time";
 
-export type { AccessResult, AccessSource } from "../domain/access";
+export type {
+  AccessExplanationItem,
+  AccessResult,
+  AccessSource,
+  PermissionStatus,
+} from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
 
 export type GrantResult = "granted" | "exists" | "invalid-interval";
@@ -23,11 +28,13 @@ export type Simulator = {
   groupFilterId: string;
   userId: string;
   selectUser: (userId: string) => void;
+  serviceId: string;
+  selectService: (serviceId: string) => void;
   visibleUsers: Config["users"];
   selectGroup: (groupId: string) => void;
   evaluationTime: string;
   setEvaluationTime: (value: string) => void;
-  checkAccess: (userId: string, serviceId: string) => AccessResult | null;
+  checkAccess: (userId: string, serviceId: string) => AccessAssessment | null;
   grantPermission: (subject: Subject, serviceId: string, interval: LocalInterval) => GrantResult;
   removePermission: (permissionId: string) => void;
   revokePermission: (permissionId: string, localMinute: string) => RevokeResult;
@@ -50,7 +57,7 @@ const selectionForGroup = (config: Config, groupId: string, userId: string) => (
 export const useSimulator = (): Simulator => {
   const [config, setConfig] = useState<Config>(() => loadConfig(window.localStorage));
   const [evaluationTime, setEvaluationTime] = useState(() => formatLocalMinute(new Date()));
-  const [selection, setSelection] = useState({ groupId: "", userId: "" });
+  const [selection, setSelection] = useState({ groupId: "", userId: "", serviceId: "" });
 
   const replace = (next: Config): void => {
     setConfig(next);
@@ -63,13 +70,18 @@ export const useSimulator = (): Simulator => {
     userId: selection.userId,
     visibleUsers: usersInGroup(config, selection.groupId),
     selectGroup: (groupId) =>
-      setSelection(({ userId }) => selectionForGroup(config, groupId, userId)),
+      setSelection((current) => ({
+        ...current,
+        ...selectionForGroup(config, groupId, current.userId),
+      })),
     selectUser: (userId) => setSelection((current) => ({ ...current, userId })),
+    serviceId: selection.serviceId,
+    selectService: (serviceId) => setSelection((current) => ({ ...current, serviceId })),
     evaluationTime,
     setEvaluationTime,
     checkAccess: (userId, serviceId) => {
       const at = parseLocalMinute(evaluationTime);
-      return at ? calculateAccess(config, { userId, serviceId, at }) : null;
+      return at ? evaluateAccess(config, { userId, serviceId, at }) : null;
     },
     grantPermission: (subject, serviceId, { startsAt, expiresAt }) => {
       const interval = readLocalInterval(startsAt, expiresAt);
@@ -98,9 +110,10 @@ export const useSimulator = (): Simulator => {
         return result;
       }
       const next = result.config;
-      setSelection(({ groupId, userId }) => {
+      setSelection(({ groupId, userId, serviceId }) => {
         const nextGroupId = next.groups.some(({ id }) => id === groupId) ? groupId : "";
-        return selectionForGroup(next, nextGroupId, userId);
+        const nextServiceId = next.services.some(({ id }) => id === serviceId) ? serviceId : "";
+        return { ...selectionForGroup(next, nextGroupId, userId), serviceId: nextServiceId };
       });
       replace(next);
       return { ok: true };

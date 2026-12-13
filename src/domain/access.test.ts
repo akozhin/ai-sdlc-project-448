@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateAccess } from "./access";
+import { calculateAccess, evaluateAccess } from "./access";
 import type { Config } from "./model";
 
 const config: Config = {
@@ -255,5 +255,71 @@ describe("досрочный отзыв при нескольких источн
     expect(check("boris", before)).toEqual({ granted: true, sources: [group] });
     expect(check("anna", boundary)).toEqual({ granted: true, sources: [direct] });
     expect(check("boris", boundary)).toEqual({ granted: false, sources: [] });
+  });
+});
+
+describe("объяснение доступа", () => {
+  it.each([
+    { time: "08:59", status: "pending", activeIds: ["p2"] },
+    { time: "09:00", status: "active", activeIds: ["p6", "p2"] },
+    { time: "14:59", status: "active", activeIds: ["p6", "p2"] },
+    { time: "15:00", status: "revoked", activeIds: ["p2"] },
+    { time: "18:00", status: "revoked", activeIds: ["p2"] },
+  ])("использует одни действующие разрешения в $time", ({ time, status, activeIds }) => {
+    const mixed: Config = {
+      ...config,
+      permissions: [
+        ...config.permissions,
+        {
+          id: "p6",
+          subject: { type: "user", id: "anna" },
+          serviceId: "ledger",
+          ...interval,
+          revokedAt: "2026-03-01T15:00:00.000Z",
+        },
+      ],
+    };
+    const query = {
+      userId: "anna",
+      serviceId: "ledger",
+      at: new Date(`2026-03-01T${time}:00Z`),
+    };
+    const result = evaluateAccess(mixed, query);
+    expect(result.explanation.map(({ source, status }) => [source.permissionId, status])).toEqual([
+      ["p6", status],
+      ["p2", "active"],
+    ]);
+
+    const explained = result.explanation
+      .filter(({ status }) => status === "active")
+      .map(({ source }) => source.permissionId);
+    expect(explained).toEqual(activeIds);
+    expect(result.sources.map(({ permissionId }) => permissionId)).toEqual(explained);
+    expect(result.granted).toBe(explained.length > 0);
+    expect(calculateAccess(mixed, query)).toEqual({
+      granted: result.granted,
+      sources: result.sources,
+    });
+  });
+
+  it.each([
+    ["08:59", "pending"],
+    ["18:00", "expired"],
+  ])("объясняет единственный неактивный источник в %s и отказывает в доступе", (time, status) => {
+    const temporary: Config = {
+      ...config,
+      permissions: [
+        { id: "p6", subject: { type: "group", id: "support" }, serviceId: "ledger", ...interval },
+      ],
+    };
+    const query = { userId: "boris", serviceId: "ledger", at: new Date(`2026-03-01T${time}:00Z`) };
+    const result = evaluateAccess(temporary, query);
+    expect(result.explanation.map((item) => [item.source.permissionId, item.status])).toEqual([
+      ["p6", status],
+    ]);
+    expect(result.explanation.filter((item) => item.status === "active")).toEqual([]);
+    expect(result.sources).toEqual([]);
+    expect(result.granted).toBe(false);
+    expect(calculateAccess(temporary, query)).toEqual({ granted: false, sources: [] });
   });
 });
