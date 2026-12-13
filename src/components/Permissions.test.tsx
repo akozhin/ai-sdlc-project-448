@@ -25,6 +25,43 @@ const upload = async (text: string) => {
   await userEvent.setup().upload(screen.getByTestId("import-input"), file);
 };
 
+it("сохраняет отказ Вере в доступе к Учёту после импорта файла до отзыва", async () => {
+  renderApp();
+  const events = userEvent.setup();
+  const setTime = (field: string, time: string) =>
+    fireEvent.change(screen.getByTestId(field), {
+      target: { value: `2026-03-01T${time}` },
+    });
+
+  await pickAccess("Вера Лисицына", "Учёт");
+  setTime("evaluation-time", "16:00");
+  const subject = screen.getByTestId("permission-subject-select");
+  await events.selectOptions(
+    subject,
+    within(subject).getByRole("option", { name: /Вера Лисицына/ }),
+  );
+  await events.selectOptions(screen.getByTestId("permission-service-select"), "Учёт");
+  setTime("permission-starts-at", "09:00");
+  setTime("permission-expires-at", "18:00");
+  await events.click(screen.getByTestId("permission-add"));
+  expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+
+  const link = screen.getByTestId<HTMLAnchorElement>("export-link");
+  const saved = decodeURIComponent(link.href.slice(link.href.indexOf(",") + 1));
+  setTime("permission-revoked-at", "15:00");
+  await events.click(screen.getByTestId("permission-revoke-p6"));
+  expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+  expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+
+  await upload(saved);
+  expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+  expect(screen.getByTestId("user-select")).toHaveDisplayValue("Вера Лисицына");
+  expect(screen.getByTestId("service-select")).toHaveDisplayValue("Учёт");
+  expect(screen.getByTestId("evaluation-time")).toHaveValue("2026-03-01T16:00");
+  expect.soft(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+  expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+});
+
 describe("редактирование разрешений", () => {
   it("показывает все разрешения конфигурации", () => {
     renderApp();
