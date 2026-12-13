@@ -1,3 +1,4 @@
+import { isWithinPermissionInterval } from "../domain/access";
 import type { Permission, PermissionInterval } from "../domain/model";
 
 const utcMinutePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::00(?:\.000)?)?Z$/;
@@ -33,12 +34,14 @@ export const readLocalInterval = (
     : null;
 };
 
+export const formatPermissionDate = (value: string): string =>
+  formatLocalMinute(new Date(value)).replace("T", " ");
+
 export const formatPermissionInterval = ({ startsAt, expiresAt }: Permission): string | null => {
   if (startsAt === undefined) {
     return null;
   }
-  const display = (value: string) => formatLocalMinute(new Date(value)).replace("T", " ");
-  return `${display(startsAt)} — ${display(expiresAt)}`;
+  return `${formatPermissionDate(startsAt)} — ${formatPermissionDate(expiresAt)}`;
 };
 
 const parseUtcMinute = (value: unknown): Date | null => {
@@ -63,4 +66,12 @@ export const readStoredInterval = (
   return start && end && start < end
     ? { startsAt: start.toISOString(), expiresAt: end.toISOString() }
     : null;
+};
+
+export const readStoredRevocation = (
+  interval: PermissionInterval,
+  value: unknown,
+): string | null => {
+  const at = parseUtcMinute(value);
+  return at && isWithinPermissionInterval(interval, at.getTime()) ? at.toISOString() : null;
 };

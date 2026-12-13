@@ -179,3 +179,92 @@ describe("интервалы в файле конфигурации", () => {
     expect(errorsOf(result)[0]).toMatch(/^permissions\[0\]:/);
   });
 });
+
+describe("момент отзыва в файле конфигурации", () => {
+  const startsAt = "2026-03-01T09:00:00.000Z";
+  const expiresAt = "2026-03-01T18:00:00.000Z";
+  const revokedAt = "2026-03-01T15:00:00.000Z";
+
+  it("сохраняет момент отзыва и результат до и после него при переносе файла", () => {
+    const permission = {
+      id: "p6",
+      subject: { type: "user" as const, id: "vera" },
+      serviceId: "ledger",
+      startsAt,
+      expiresAt,
+      revokedAt,
+    };
+    const original = { ...seedConfig, permissions: [...seedConfig.permissions, permission] };
+    const exported = exportConfig(original);
+    expect(JSON.parse(exported)).toMatchObject({ version: 1 });
+    const parsed = parseConfigFile(exported);
+    expect(parsed).toEqual({ ok: true, config: original });
+    if (!parsed.ok) {
+      throw new Error(parsed.errors.join(", "));
+    }
+
+    for (const [minute, expected] of [
+      ["14:59", { granted: true, sources: [{ kind: "direct", permissionId: "p6" }] }],
+      ["15:00", { granted: false, sources: [] }],
+      ["15:01", { granted: false, sources: [] }],
+    ] as const) {
+      const query = {
+        userId: "vera",
+        serviceId: "ledger",
+        at: new Date(`2026-03-01T${minute}:00Z`),
+      };
+      expect(calculateAccess(original, query)).toEqual(expected);
+      expect(calculateAccess(parsed.config, query)).toEqual(expected);
+    }
+  });
+
+  it("принимает отзыв на начале срока и сохраняет исходные границы", () => {
+    const result = parseWith((file) =>
+      Object.assign(file.permissions[0], {
+        startsAt,
+        expiresAt,
+        revokedAt: startsAt,
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      throw new Error(result.errors.join(", "));
+    }
+
+    expect(result.config.permissions[0]).toMatchObject({
+      startsAt,
+      expiresAt,
+      revokedAt: startsAt,
+    });
+    expect(
+      calculateAccess(result.config, {
+        userId: "anna",
+        serviceId: "ledger",
+        at: new Date(startsAt),
+      }).sources,
+    ).toEqual([{ kind: "group", permissionId: "p2", groupId: "accounting" }]);
+  });
+
+  it.each([
+    { reason: "постоянное разрешение", time: { revokedAt } },
+    { reason: "нет зоны", time: { startsAt, expiresAt, revokedAt: "2026-03-01T15:00" } },
+    { reason: "раньше начала", time: { startsAt, expiresAt, revokedAt: "2026-03-01T08:59:00Z" } },
+    { reason: "совпадает с концом", time: { startsAt, expiresAt, revokedAt: expiresAt } },
+    { reason: "позже срока", time: { startsAt, expiresAt, revokedAt: "2026-03-01T18:01:00Z" } },
+    { reason: "нет значения", time: { startsAt, expiresAt, revokedAt: null } },
+    { reason: "не строка", time: { startsAt, expiresAt, revokedAt: 123 } },
+    {
+      reason: "невозможная дата",
+      time: { startsAt, expiresAt, revokedAt: "2026-02-30T15:00:00Z" },
+    },
+    {
+      reason: "ненулевые секунды",
+      time: { startsAt, expiresAt, revokedAt: "2026-03-01T15:00:01Z" },
+    },
+  ])("отклоняет файл с некорректным отзывом: $reason", ({ time }) => {
+    const result = parseWith((file) => Object.assign(file.permissions[0], time));
+
+    expect(result.ok).toBe(false);
+    expect(errorsOf(result)[0]).toMatch(/^permissions\[0\]:.*revokedAt/);
+  });
+});

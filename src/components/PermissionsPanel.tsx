@@ -1,12 +1,13 @@
 import { Button, Group, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
-import { formatPermissionInterval } from "../app";
-import type { Config, GrantResult, LocalInterval, Permission, Subject } from "../app";
+import { formatPermissionDate, formatPermissionInterval } from "../app";
+import type { Config, GrantResult, LocalInterval, Permission, RevokeResult, Subject } from "../app";
 
 type Props = {
   config: Config;
   onGrant: (subject: Subject, serviceId: string, interval: LocalInterval) => GrantResult;
-  onRevoke: (permissionId: string) => void;
+  onRemove: (permissionId: string) => void;
+  onRevoke: (permissionId: string, localMinute: string) => RevokeResult;
 };
 
 const subjectName = (subject: Subject, config: Config): string => {
@@ -35,11 +36,20 @@ const grantMessages: Record<GrantResult, string> = {
   "invalid-interval": "Проверьте срок разрешения. Укажите обе даты и окончание позже начала.",
 };
 
-export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
+const revokeMessages: Record<RevokeResult, string> = {
+  revoked: "Разрешение отозвано",
+  "already-revoked": "Разрешение уже отозвано",
+  "not-temporary": "Можно отозвать только временное разрешение",
+  "outside-interval": "Момент отзыва должен быть в пределах срока",
+  "invalid-time": "Укажите момент отзыва",
+};
+
+export const PermissionsPanel = ({ config, onGrant, onRemove, onRevoke }: Props) => {
   const [subjectValue, setSubjectValue] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
+  const [revokedAt, setRevokedAt] = useState("");
   const [message, setMessage] = useState("");
 
   const subject = toSubject(subjectValue);
@@ -60,21 +70,48 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
         <Text size="sm" c="dimmed">
           Сроки указаны в часовом поясе браузера
         </Text>
+        <TextInput
+          label="Момент отзыва"
+          description="Если поле пустое, используется момент расчёта"
+          type="datetime-local"
+          data-testid="permission-revoked-at"
+          value={revokedAt}
+          onChange={(event) => setRevokedAt(event.currentTarget.value)}
+        />
         {config.permissions.map((permission) => (
           <Group
             key={permission.id}
             justify="space-between"
             data-testid={`permission-item-${permission.id}`}
           >
-            <Text>{describePermission(permission, config)}</Text>
-            <Button
-              variant="default"
-              size="xs"
-              data-testid={`permission-remove-${permission.id}`}
-              onClick={() => onRevoke(permission.id)}
-            >
-              Удалить
-            </Button>
+            <Stack gap={0}>
+              <Text>{describePermission(permission, config)}</Text>
+              {permission.revokedAt !== undefined && (
+                <Text size="sm" c="dimmed">
+                  Отозвано с {formatPermissionDate(permission.revokedAt)}
+                </Text>
+              )}
+            </Stack>
+            <Group gap="xs">
+              {permission.startsAt !== undefined && permission.revokedAt === undefined && (
+                <Button
+                  variant="default"
+                  size="xs"
+                  data-testid={`permission-revoke-${permission.id}`}
+                  onClick={() => setMessage(revokeMessages[onRevoke(permission.id, revokedAt)])}
+                >
+                  Отозвать
+                </Button>
+              )}
+              <Button
+                variant="default"
+                size="xs"
+                data-testid={`permission-remove-${permission.id}`}
+                onClick={() => onRemove(permission.id)}
+              >
+                Удалить
+              </Button>
+            </Group>
           </Group>
         ))}
         <Group align="flex-end">
