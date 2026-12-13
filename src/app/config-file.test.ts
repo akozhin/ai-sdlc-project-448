@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { calculateAccess } from "../domain/access";
 import { CONFIG_VERSION, exportConfig, parseConfigFile } from "./config-file";
 import { seedConfig } from "./seed";
 
@@ -137,13 +138,28 @@ describe("интервалы в файле конфигурации", () => {
       ...seedConfig,
       permissions: [
         ...seedConfig.permissions,
-        { ...seedConfig.permissions[0], id: "p6", startsAt, expiresAt },
+        {
+          id: "p6",
+          subject: { type: "user" as const, id: "vera" },
+          serviceId: "ledger",
+          startsAt,
+          expiresAt,
+        },
       ],
     };
 
     const encoded = exportConfig(original);
     expect(JSON.parse(encoded).permissions[5]).toMatchObject({ startsAt, expiresAt });
-    expect(parseConfigFile(encoded)).toEqual({ ok: true, config: original });
+    const parsed = parseConfigFile(encoded);
+    expect(parsed).toEqual({ ok: true, config: original });
+    if (!parsed.ok) {
+      throw new Error(parsed.errors.join(", "));
+    }
+
+    const query = { userId: "vera", serviceId: "ledger", at: new Date("2026-03-01T10:00:00Z") };
+    const before = calculateAccess(original, query);
+    expect(before).toEqual({ granted: true, sources: [{ kind: "direct", permissionId: "p6" }] });
+    expect(calculateAccess(parsed.config, query)).toEqual(before);
   });
 
   it.each([

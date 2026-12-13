@@ -57,6 +57,9 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
         <Title order={2} size="h3">
           Разрешения
         </Title>
+        <Text size="sm" c="dimmed">
+          Сроки указаны в часовом поясе браузера
+        </Text>
         {config.permissions.map((permission) => (
           <Group
             key={permission.id}

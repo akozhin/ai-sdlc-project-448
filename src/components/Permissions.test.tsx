@@ -199,6 +199,7 @@ describe("временная выдача через экран", () => {
     expect(screen.getByTestId("permission-item-p6")).toHaveTextContent(
       "2026-03-01 09:00 — 2026-03-01 18:00",
     );
+    expect(screen.getByText("Сроки указаны в часовом поясе браузера")).toBeVisible();
 
     await pickAccess("Вера Лисицына", "Учёт");
     for (const { minute, answer, source } of [
