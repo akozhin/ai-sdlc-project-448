@@ -6,7 +6,12 @@ export type Service = { id: string; name: string };
 
 export type Subject = { type: "user" | "group"; id: string };
 
-export type Permission = { id: string; subject: Subject; serviceId: string };
+export type PermissionInterval = { startsAt: string; expiresAt: string };
+
+export type Permission = { id: string; subject: Subject; serviceId: string } & (
+  | PermissionInterval
+  | { startsAt?: never; expiresAt?: never }
+);
 
 export type Config = {
   users: User[];

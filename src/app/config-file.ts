@@ -1,4 +1,5 @@
 import type { Config, Group, Permission, Service, User } from "../domain/model";
+import { readStoredInterval } from "./time";
 
 // Формат файла конфигурации (JSON, одинаковый для экспорта, импорта и хранения в браузере):
 //   {
@@ -8,6 +9,8 @@ import type { Config, Group, Permission, Service, User } from "../domain/model";
 //     "services": [{ "id", "name" }],
 //     "permissions": [{ "id", "subject": { "type": "user" | "group", "id" }, "serviceId" }]
 //   }
+// У временного разрешения есть две необязательные для формата границы startsAt и expiresAt в UTC.
+// Они приходят парой, точность до минуты. Отсутствие обеих означает постоянное разрешение.
 // Идентификаторы внутри списка уникальны. Разрешения и участие в группах ссылаются на
 // существующие записи, иначе файл отвергается целиком. Неизвестные поля игнорируются: новые
 // поля добавляются как необязательные, версия растёт только при несовместимой правке.
@@ -96,11 +99,17 @@ const readPermission = (item: Json, where: string, errors: string[]): Permission
     errors.push(`${where}: тип субъекта должен быть user или group`);
     return null;
   }
-  return {
+  const interval = readStoredInterval(item.startsAt, item.expiresAt);
+  if (interval === null) {
+    errors.push(`${where}: срок требует две даты UTC, окончание позже начала`);
+    return null;
+  }
+  const permission: Permission = {
     id: readText(item, "id", where, errors),
     subject: { type: subject.type, id: readText(subject, "id", `${where}.subject`, errors) },
     serviceId: readText(item, "serviceId", where, errors),
   };
+  return interval ? { ...permission, ...interval } : permission;
 };
 
 const checkReferences = (config: Config, source: Json, errors: string[]): void => {
