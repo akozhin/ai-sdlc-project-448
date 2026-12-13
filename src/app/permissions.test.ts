@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { calculateAccess } from "../domain/access";
 import { addPermission, removePermission, revokeTemporaryPermission } from "./permissions";
 import { seedConfig } from "./seed";
@@ -120,6 +120,38 @@ describe("досрочный отзыв разрешения", () => {
       });
     },
   );
+
+  it("отклоняет пропущенную при переходе на летнее время минуту", () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    try {
+      const current = addPermission(seedConfig, subject, "ledger", {
+        startsAt: "2026-03-29T00:00:00.000Z",
+        expiresAt: "2026-03-29T03:00:00.000Z",
+      });
+      expect(revokeTemporaryPermission(current, "p6", "2026-03-29T02:30")).toEqual({
+        status: "invalid-time",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("выбирает первое вхождение повторившейся локальной минуты", () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    try {
+      const current = addPermission(seedConfig, subject, "ledger", {
+        startsAt: "2026-10-25T00:00:00.000Z",
+        expiresAt: "2026-10-25T03:00:00.000Z",
+      });
+      const result = revokeTemporaryPermission(current, "p6", "2026-10-25T02:30");
+      if (result.status !== "revoked") {
+        throw new Error("Отзыв не прошёл");
+      }
+      expect(result.config.permissions[5].revokedAt).toBe("2026-10-25T00:30:00.000Z");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it.each(["p1", "missing"])("отклоняет отзыв постоянной или отсутствующей записи %s", (id) => {
     expect(revokeTemporaryPermission(temporary, id, moment)).toEqual({ status: "not-temporary" });

@@ -450,41 +450,51 @@ describe("перенос отозванного разрешения", () => {
     expiresAt: "2026-03-06T15:00:00.000Z",
     revokedAt: "2026-03-06T12:00:00.000Z",
   };
-  const setTime = (at: Date) => {
-    const localAsUtc = new Date(at.valueOf() - at.getTimezoneOffset() * 60_000);
-    fireEvent.change(screen.getByTestId("evaluation-time"), {
-      target: { value: localAsUtc.toISOString().slice(0, 16) },
-    });
-  };
+  it("переносит отзыв из Москвы в Екатеринбург и сохраняет его после повторного открытия", async () => {
+    const setTime = (testId: string, time: string) =>
+      fireEvent.change(screen.getByTestId(testId), { target: { value: `2026-03-06T${time}` } });
+    vi.stubEnv("TZ", "Europe/Moscow");
+    try {
+      const first = renderApp();
+      const events = userEvent.setup();
+      await events.selectOptions(screen.getByTestId("permission-subject-select"), "Вера Лисицына");
+      await events.selectOptions(screen.getByTestId("permission-service-select"), "Учёт");
+      setTime("permission-starts-at", "09:00");
+      setTime("permission-expires-at", "18:00");
+      await events.click(screen.getByTestId("permission-add"));
+      setTime("permission-revoked-at", "15:00");
+      await events.click(screen.getByTestId("permission-revoke-p6"));
+      expect(screen.getByTestId("permission-item-p6")).toHaveTextContent(
+        "Отозвано с 2026-03-06 15:00",
+      );
 
-  it("читает один файл в местном времени и сохраняет расчёт после повторного открытия", async () => {
-    const configWithRevocation = { ...seedConfig, permissions: [...seedConfig.permissions, grant] };
-    const first = renderApp();
-    const text = exportConfig(configWithRevocation);
+      const href = screen.getByTestId("export-link").getAttribute("href") ?? "";
+      const text = decodeURIComponent(href.slice(href.indexOf(",") + 1));
+      expect(JSON.parse(text).permissions[5]).toEqual(grant);
+      first.unmount();
+      localStorage.removeItem(STORAGE_KEY);
 
-    expect(JSON.parse(text).permissions[5]).toMatchObject({
-      startsAt: "2026-03-06T06:00:00.000Z",
-      expiresAt: "2026-03-06T15:00:00.000Z",
-      revokedAt: "2026-03-06T12:00:00.000Z",
-    });
-    await upload(text);
-    expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
-    first.unmount();
-    renderApp();
+      vi.stubEnv("TZ", "Asia/Yekaterinburg");
+      const second = renderApp();
+      expect(screen.queryByTestId("permission-item-p6")).not.toBeInTheDocument();
+      await upload(text);
+      expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+      second.unmount();
+      renderApp();
 
-    const boundary = new Date("2026-03-06T12:00:00Z");
-    const display = new Intl.DateTimeFormat("sv-SE", {
-      dateStyle: "short",
-      timeStyle: "short",
-    }).format(boundary);
-    expect(screen.getByTestId("permission-item-p6")).toHaveTextContent(`Отозвано с ${display}`);
-    expect(screen.queryByTestId("permission-revoke-p6")).not.toBeInTheDocument();
-    await pickAccess("Вера Лисицына", "Учёт");
-    setTime(new Date("2026-03-06T11:59:00Z"));
-    expect(screen.getByTestId("access-sources")).toHaveTextContent("Прямое разрешение");
-    setTime(boundary);
-    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
-    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+      expect(screen.getByTestId("permission-item-p6")).toHaveTextContent(
+        "Отозвано с 2026-03-06 17:00",
+      );
+      expect(screen.queryByTestId("permission-revoke-p6")).not.toBeInTheDocument();
+      await pickAccess("Вера Лисицына", "Учёт");
+      setTime("evaluation-time", "16:59");
+      expect(screen.getByTestId("access-sources")).toHaveTextContent("Прямое разрешение");
+      setTime("evaluation-time", "17:00");
+      expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+      expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("отклоняет весь смешанный файл при одной ошибке момента отзыва", async () => {
