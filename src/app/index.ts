@@ -14,6 +14,11 @@ export type ImportResult = { ok: true } | { ok: false; errors: string[] };
 
 export type Simulator = {
   config: Config;
+  groupFilterId: string;
+  userId: string;
+  selectUser: (userId: string) => void;
+  visibleUsers: Config["users"];
+  selectGroup: (groupId: string) => void;
   checkAccess: (userId: string, serviceId: string) => AccessResult;
   grantPermission: (subject: Subject, serviceId: string) => GrantResult;
   revokePermission: (permissionId: string) => void;
@@ -23,10 +28,19 @@ export type Simulator = {
   importJson: (text: string) => ImportResult;
 };
 
+const usersInGroup = (config: Config, groupId: string): Config["users"] =>
+  groupId ? config.users.filter(({ groupIds }) => groupIds.includes(groupId)) : config.users;
+
+const selectionForGroup = (config: Config, groupId: string, userId: string) => ({
+  groupId,
+  userId: usersInGroup(config, groupId).some(({ id }) => id === userId) ? userId : "",
+});
+
 // Слой приложения единственный отдаёт компонентам конфигурацию и результат расчёта и единственный
 // обращается к хранилищу браузера. Момент расчёта берётся здесь, модуль расчёта часы не читает.
 export const useSimulator = (): Simulator => {
   const [config, setConfig] = useState<Config>(() => loadConfig(window.localStorage));
+  const [selection, setSelection] = useState({ groupId: "", userId: "" });
 
   const replace = (next: Config): void => {
     setConfig(next);
@@ -35,6 +49,12 @@ export const useSimulator = (): Simulator => {
 
   return {
     config,
+    groupFilterId: selection.groupId,
+    userId: selection.userId,
+    visibleUsers: usersInGroup(config, selection.groupId),
+    selectGroup: (groupId) =>
+      setSelection(({ userId }) => selectionForGroup(config, groupId, userId)),
+    selectUser: (userId) => setSelection((current) => ({ ...current, userId })),
     checkAccess: (userId, serviceId) =>
       calculateAccess(config, { userId, serviceId, at: new Date() }),
     grantPermission: (subject, serviceId) => {
@@ -52,7 +72,12 @@ export const useSimulator = (): Simulator => {
       if (!result.ok) {
         return result;
       }
-      replace(result.config);
+      const next = result.config;
+      setSelection(({ groupId, userId }) => {
+        const nextGroupId = next.groups.some(({ id }) => id === groupId) ? groupId : "";
+        return selectionForGroup(next, nextGroupId, userId);
+      });
+      replace(next);
       return { ok: true };
     },
   };
