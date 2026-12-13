@@ -2,6 +2,7 @@ import { MantineProvider } from "@mantine/core";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import type { Config } from "../app";
 import { exportConfig } from "../app/config-file";
 import { seedConfig } from "../app/seed";
 import { STORAGE_KEY } from "../app/storage";
@@ -26,7 +27,7 @@ const upload = async (text: string) => {
 };
 
 it("сохраняет отказ Вере в доступе к Учёту после импорта файла до отзыва", async () => {
-  renderApp();
+  const first = renderApp();
   const events = userEvent.setup();
   const setTime = (field: string, time: string) =>
     fireEvent.change(screen.getByTestId(field), {
@@ -54,11 +55,28 @@ it("сохраняет отказ Вере в доступе к Учёту по�
   expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
 
   await upload(saved);
-  expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+  expect((await screen.findByTestId("import-status")).textContent).toBe(
+    "Конфигурация заменена. Сохранено локальных отзывов: 1",
+  );
   expect(screen.getByTestId("user-select")).toHaveDisplayValue("Вера Лисицына");
   expect(screen.getByTestId("service-select")).toHaveDisplayValue("Учёт");
   expect(screen.getByTestId("evaluation-time")).toHaveValue("2026-03-01T16:00");
-  expect.soft(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+  expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+  expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+
+  const exported = decodeURIComponent(link.href.slice(link.href.indexOf(",") + 1));
+  const { startsAt, expiresAt } = JSON.parse(saved).permissions[5];
+  expect(JSON.parse(exported).permissions[5]).toMatchObject({
+    startsAt,
+    expiresAt,
+    revokedAt: new Date(2026, 2, 1, 15).toISOString(),
+  });
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(exported);
+  first.unmount();
+  renderApp();
+  await pickAccess("Вера Лисицына", "Учёт");
+  setTime("evaluation-time", "16:00");
+  expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
   expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
 });
 
@@ -546,5 +564,228 @@ describe("перенос отозванного разрешения", () => {
     expect(screen.queryByTestId("permission-item-p5")).not.toBeInTheDocument();
     expect(screen.queryByTestId("permission-item-p6")).not.toBeInTheDocument();
     expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
+  });
+});
+
+describe("сохранение отзывов при импорте", () => {
+  const utc = (hour: number) => new Date(2026, 2, 1, hour).toISOString();
+  const temporary = {
+    id: "p6",
+    subject: { type: "user" as const, id: "vera" },
+    serviceId: "ledger",
+    startsAt: utc(9),
+    expiresAt: utc(18),
+  };
+  const oldFile = {
+    ...seedConfig,
+    groups: [...seedConfig.groups, { id: "vera", name: "Внешние" }],
+    permissions: [...seedConfig.permissions, temporary],
+  };
+  const withPermission = (permission: Config["permissions"][number]): Config => ({
+    ...oldFile,
+    permissions: [...seedConfig.permissions, permission],
+  });
+  const withRevocation = (hour: number | undefined) =>
+    withPermission(hour === undefined ? temporary : { ...temporary, revokedAt: utc(hour) });
+  const open = (configuration: Config) => {
+    localStorage.setItem(STORAGE_KEY, exportConfig(configuration));
+    return renderApp();
+  };
+  const chooseMinute = (field: string, time: string) =>
+    fireEvent.change(screen.getByTestId(field), { target: { value: `2026-03-01T${time}` } });
+  const status = () => screen.findByTestId("import-status");
+  const originalResult = "Конфигурация заменена";
+  const retainedResult = `${originalResult}. Сохранено локальных отзывов: 1`;
+
+  it("импортирует остальные изменения файла и сохраняет действующий независимый источник", async () => {
+    const relatedGroup = {
+      id: "p7",
+      subject: { type: "group" as const, id: "development" },
+      serviceId: "ledger",
+    };
+    const current = withRevocation(15);
+    open({ ...current, permissions: [...current.permissions, relatedGroup] });
+    await pickAccess("Вера Лисицына", "Учёт");
+    chooseMinute("evaluation-time", "16:00");
+
+    const editedFile = {
+      ...oldFile,
+      users: oldFile.users.map((user) =>
+        user.id === "vera" ? { ...user, name: "Вера из проекта" } : user,
+      ),
+      groups: oldFile.groups.map((group) =>
+        group.id === "development" ? { ...group, name: "Проектная группа" } : group,
+      ),
+      permissions: [...oldFile.permissions.filter(({ id }) => id !== "p5"), relatedGroup],
+    };
+    await upload(exportConfig(editedFile));
+    expect(await status()).toHaveTextContent(retainedResult);
+    expect(screen.getByTestId("user-select")).toHaveDisplayValue("Вера из проекта");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    const rows = within(screen.getByTestId("access-sources")).getAllByRole("listitem");
+    expect(rows.map((row) => row.dataset.permissionId)).toEqual(["p7"]);
+    expect(rows[0]).toHaveTextContent("Проектная группа");
+    expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "revoked");
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(
+      exportConfig({
+        ...editedFile,
+        permissions: editedFile.permissions.map((item) =>
+          item.id === "p6" ? { ...temporary, revokedAt: utc(15) } : item,
+        ),
+      }),
+    );
+  });
+
+  it.each([
+    { local: 15, file: 16, expected: 15, copied: true },
+    { local: 15, file: 14, expected: 14, copied: false },
+    { local: 15, file: 15, expected: 15, copied: false },
+    { local: undefined, file: 15, expected: 15, copied: false },
+  ])(
+    "берёт первый отзыв для локального $local и импортированного $file",
+    async ({ local, file, expected, copied }) => {
+      open(withRevocation(local));
+      await upload(exportConfig(withRevocation(file)));
+
+      expect((await status()).textContent).toBe(copied ? retainedResult : originalResult);
+      expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(withRevocation(expected)));
+      await pickAccess("Вера Лисицына", "Учёт");
+      chooseMinute("evaluation-time", `${expected - 1}:59`);
+      expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+      chooseMinute("evaluation-time", `${expected}:00`);
+      expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    },
+  );
+
+  it("считает только изменившиеся записи и повторно принимает результирующий экспорт", async () => {
+    const fixture = (revocations: (number | undefined)[]): Config => ({
+      ...oldFile,
+      permissions: [
+        ...seedConfig.permissions,
+        ...revocations.map((value, index) => {
+          const permission = { ...temporary, id: `p${6 + index}`, expiresAt: utc(18 + index) };
+          return value === undefined ? permission : { ...permission, revokedAt: utc(value) };
+        }),
+      ],
+    });
+    const first = open(fixture([15, 15, 15, 15]));
+    await upload(exportConfig(fixture([undefined, 16, 15, 14])));
+    expect((await status()).textContent).toBe(`${originalResult}. Сохранено локальных отзывов: 2`);
+    const result = fixture([15, 15, 15, 14]);
+    const href = screen.getByTestId<HTMLAnchorElement>("export-link").href;
+    const exported = decodeURIComponent(href.slice(href.indexOf(",") + 1));
+    expect(exported).toBe(exportConfig(result));
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exported);
+
+    first.unmount();
+    renderApp();
+    expect(screen.getByTestId("permission-item-p6")).toHaveTextContent(
+      "Отозвано с 2026-03-01 15:00",
+    );
+    await upload(exported);
+    expect((await status()).textContent).toBe(originalResult);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exported);
+  });
+
+  it("оставляет доступ при загрузке файла без местного отзыва", async () => {
+    renderApp();
+    await upload(exportConfig(oldFile));
+    expect((await status()).textContent).toBe(originalResult);
+    await pickAccess("Вера Лисицына", "Учёт");
+    chooseMinute("evaluation-time", "16:00");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "active");
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(oldFile));
+  });
+
+  it.each([
+    { field: "ID", change: { id: "p8" } },
+    { field: "тип субъекта", change: { subject: { type: "group" as const, id: "vera" } } },
+    { field: "ID субъекта", change: { subject: { type: "user" as const, id: "anna" } } },
+    { field: "сервис", change: { serviceId: "repository" } },
+    { field: "начало", change: { startsAt: utc(10) } },
+    { field: "окончание", change: { expiresAt: utc(19) } },
+  ])("берёт файл как есть, если отличается $field", async ({ change }) => {
+    open(withRevocation(15));
+    const other = withPermission({ ...temporary, ...change });
+    await upload(exportConfig(other));
+    expect((await status()).textContent).toBe(originalResult);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(other));
+  });
+
+  it("сохраняет постоянную выдачу из файла без отзыва", async () => {
+    open(withRevocation(15));
+    const { id, subject, serviceId } = temporary;
+    const permanent = withPermission({ id, subject, serviceId });
+    await upload(exportConfig(permanent));
+    expect((await status()).textContent).toBe(originalResult);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(permanent));
+  });
+
+  it("не возвращает отсутствующую строку и не хранит отдельную историю её отзыва", async () => {
+    open(withRevocation(15));
+    await upload(exportConfig(seedConfig));
+    expect((await status()).textContent).toBe(originalResult);
+    expect(screen.queryByTestId("permission-item-p6")).not.toBeInTheDocument();
+    await upload(exportConfig(oldFile));
+    await pickAccess("Вера Лисицына", "Учёт");
+    chooseMinute("evaluation-time", "16:00");
+    expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "active");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+  });
+
+  it("оставляет экран и запись браузера прежними при ошибке в другой записи файла", async () => {
+    const current = withRevocation(15);
+    open(current);
+    await pickAccess("Вера Лисицына", "Учёт");
+    chooseMinute("evaluation-time", "16:00");
+    const broken = {
+      ...oldFile,
+      permissions: [
+        ...oldFile.permissions,
+        {
+          ...temporary,
+          id: "p7",
+          subject: { type: "user" as const, id: "missing" },
+        },
+      ],
+    };
+    const beforeExport = screen.getByTestId("export-link").getAttribute("href");
+    await upload(exportConfig(broken));
+    expect(await screen.findByTestId("import-error")).toHaveTextContent("permissions[6]");
+    expect(screen.queryByTestId("import-status")).not.toBeInTheDocument();
+    expect(screen.getByTestId("export-link")).toHaveAttribute("href", beforeExport);
+    expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "revoked");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(current));
+    await upload(exportConfig(oldFile));
+    expect(await status()).toHaveTextContent(retainedResult);
+    expect(screen.queryByTestId("import-error")).not.toBeInTheDocument();
+  });
+
+  it("сохраняет отзыв, который состоялся во время чтения файла", async () => {
+    open(oldFile);
+    const events = userEvent.setup();
+    const file = new File([exportConfig(oldFile)], "earlier.json", { type: "application/json" });
+    let finishRead!: (text: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finishRead = resolve;
+    });
+    const read = vi.spyOn(file, "text").mockReturnValue(pending);
+    await pickAccess("Вера Лисицына", "Учёт");
+    chooseMinute("evaluation-time", "16:00");
+    await events.upload(screen.getByTestId("import-input"), file);
+    expect(read).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId("import-status")).not.toBeInTheDocument();
+    chooseMinute("permission-revoked-at", "15:00");
+    await events.click(screen.getByTestId("permission-revoke-p6"));
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    finishRead(exportConfig(oldFile));
+
+    expect(await status()).toHaveTextContent(retainedResult);
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+    expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(withRevocation(15)));
   });
 });
