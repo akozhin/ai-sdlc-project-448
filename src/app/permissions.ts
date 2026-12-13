@@ -1,4 +1,4 @@
-import type { Config, Subject } from "../domain/model";
+import type { Config, Permission, PermissionInterval, Subject } from "../domain/model";
 
 const sameSubject = (left: Subject, right: Subject): boolean =>
   left.type === right.type && left.id === right.id;
@@ -12,20 +12,31 @@ const nextPermissionId = (config: Config): string => {
   return `p${number}`;
 };
 
-/** Выдаёт постоянное разрешение. Если такое уже есть, конфигурация не меняется. */
-export const addPermission = (config: Config, subject: Subject, serviceId: string): Config => {
+/** Выдаёт разрешение. Точный дубликат получателя, сервиса и интервала остаётся одной записью. */
+export const addPermission = (
+  config: Config,
+  subject: Subject,
+  serviceId: string,
+  interval?: PermissionInterval,
+): Config => {
   const exists = config.permissions.some(
-    (permission) => sameSubject(permission.subject, subject) && permission.serviceId === serviceId,
+    (permission) =>
+      sameSubject(permission.subject, subject) &&
+      permission.serviceId === serviceId &&
+      permission.startsAt === interval?.startsAt &&
+      permission.expiresAt === interval?.expiresAt,
   );
   if (exists) {
     return config;
   }
+  const permission: Permission = {
+    id: nextPermissionId(config),
+    subject: { ...subject },
+    serviceId,
+  };
   return {
     ...config,
-    permissions: [
-      ...config.permissions,
-      { id: nextPermissionId(config), subject: { ...subject }, serviceId },
-    ],
+    permissions: [...config.permissions, interval ? { ...permission, ...interval } : permission],
   };
 };
 

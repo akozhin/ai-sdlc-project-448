@@ -5,11 +5,15 @@ import type { Config, Subject } from "../domain/model";
 import { exportConfig, parseConfigFile } from "./config-file";
 import { addPermission, removePermission } from "./permissions";
 import { loadConfig, saveConfig } from "./storage";
+import { formatLocalMinute, parseLocalMinute, readLocalInterval } from "./time";
+
+export { formatPermissionInterval } from "./time";
 
 export type { AccessResult, AccessSource } from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
 
-export type GrantResult = "granted" | "exists";
+export type GrantResult = "granted" | "exists" | "invalid-interval";
+export type LocalInterval = { startsAt: string; expiresAt: string };
 export type ImportResult = { ok: true } | { ok: false; errors: string[] };
 
 export type Simulator = {
@@ -19,8 +23,10 @@ export type Simulator = {
   selectUser: (userId: string) => void;
   visibleUsers: Config["users"];
   selectGroup: (groupId: string) => void;
-  checkAccess: (userId: string, serviceId: string) => AccessResult;
-  grantPermission: (subject: Subject, serviceId: string) => GrantResult;
+  evaluationTime: string;
+  setEvaluationTime: (value: string) => void;
+  checkAccess: (userId: string, serviceId: string) => AccessResult | null;
+  grantPermission: (subject: Subject, serviceId: string, interval: LocalInterval) => GrantResult;
   revokePermission: (permissionId: string) => void;
   /** Текст файла экспорта для текущей конфигурации. */
   exportJson: () => string;
@@ -40,6 +46,7 @@ const selectionForGroup = (config: Config, groupId: string, userId: string) => (
 // обращается к хранилищу браузера. Момент расчёта берётся здесь, модуль расчёта часы не читает.
 export const useSimulator = (): Simulator => {
   const [config, setConfig] = useState<Config>(() => loadConfig(window.localStorage));
+  const [evaluationTime, setEvaluationTime] = useState(() => formatLocalMinute(new Date()));
   const [selection, setSelection] = useState({ groupId: "", userId: "" });
 
   const replace = (next: Config): void => {
@@ -55,10 +62,18 @@ export const useSimulator = (): Simulator => {
     selectGroup: (groupId) =>
       setSelection(({ userId }) => selectionForGroup(config, groupId, userId)),
     selectUser: (userId) => setSelection((current) => ({ ...current, userId })),
-    checkAccess: (userId, serviceId) =>
-      calculateAccess(config, { userId, serviceId, at: new Date() }),
-    grantPermission: (subject, serviceId) => {
-      const next = addPermission(config, subject, serviceId);
+    evaluationTime,
+    setEvaluationTime,
+    checkAccess: (userId, serviceId) => {
+      const at = parseLocalMinute(evaluationTime);
+      return at ? calculateAccess(config, { userId, serviceId, at }) : null;
+    },
+    grantPermission: (subject, serviceId, { startsAt, expiresAt }) => {
+      const interval = readLocalInterval(startsAt, expiresAt);
+      if (interval === null) {
+        return "invalid-interval";
+      }
+      const next = addPermission(config, subject, serviceId, interval);
       if (next === config) {
         return "exists";
       }

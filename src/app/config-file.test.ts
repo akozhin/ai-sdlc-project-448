@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { calculateAccess } from "../domain/access";
 import { CONFIG_VERSION, exportConfig, parseConfigFile } from "./config-file";
 import { seedConfig } from "./seed";
 
@@ -125,5 +126,56 @@ describe("проверка файла импорта", () => {
     });
 
     expect(errorsOf(result)).toHaveLength(2);
+  });
+});
+
+describe("интервалы в файле конфигурации", () => {
+  const startsAt = "2026-03-01T06:00:00.000Z";
+  const expiresAt = "2026-03-01T15:00:00.000Z";
+
+  it("сохраняет обе границы в UTC после экспорта и импорта", () => {
+    const original = {
+      ...seedConfig,
+      permissions: [
+        ...seedConfig.permissions,
+        {
+          id: "p6",
+          subject: { type: "user" as const, id: "vera" },
+          serviceId: "ledger",
+          startsAt,
+          expiresAt,
+        },
+      ],
+    };
+
+    const encoded = exportConfig(original);
+    expect(JSON.parse(encoded).permissions[5]).toMatchObject({ startsAt, expiresAt });
+    const parsed = parseConfigFile(encoded);
+    expect(parsed).toEqual({ ok: true, config: original });
+    if (!parsed.ok) {
+      throw new Error(parsed.errors.join(", "));
+    }
+
+    const query = { userId: "vera", serviceId: "ledger", at: new Date("2026-03-01T10:00:00Z") };
+    const before = calculateAccess(original, query);
+    expect(before).toEqual({ granted: true, sources: [{ kind: "direct", permissionId: "p6" }] });
+    expect(calculateAccess(parsed.config, query)).toEqual(before);
+  });
+
+  it.each([
+    { reason: "пропущено окончание", interval: { startsAt } },
+    { reason: "пропущено начало", interval: { expiresAt } },
+    { reason: "пропущена зона", interval: { startsAt: "2026-03-01T06:00", expiresAt } },
+    {
+      reason: "несуществующая дата",
+      interval: { startsAt: "2026-02-30T06:00:00.000Z", expiresAt },
+    },
+    { reason: "пустой интервал", interval: { startsAt, expiresAt: startsAt } },
+    { reason: "обратный порядок", interval: { startsAt: expiresAt, expiresAt: startsAt } },
+  ])("отвергает файл, если $reason", ({ interval }) => {
+    const result = parseWith((file) => Object.assign(file.permissions[0], interval));
+
+    expect(result.ok).toBe(false);
+    expect(errorsOf(result)[0]).toMatch(/^permissions\[0\]:/);
   });
 });

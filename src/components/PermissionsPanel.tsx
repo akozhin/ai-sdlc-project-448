@@ -1,10 +1,11 @@
-import { Button, Group, NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
+import { Button, Group, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
-import type { Config, GrantResult, Permission, Subject } from "../app";
+import { formatPermissionInterval } from "../app";
+import type { Config, GrantResult, LocalInterval, Permission, Subject } from "../app";
 
 type Props = {
   config: Config;
-  onGrant: (subject: Subject, serviceId: string) => GrantResult;
+  onGrant: (subject: Subject, serviceId: string, interval: LocalInterval) => GrantResult;
   onRevoke: (permissionId: string) => void;
 };
 
@@ -18,7 +19,9 @@ const subjectName = (subject: Subject, config: Config): string => {
 
 const describePermission = (permission: Permission, config: Config): string => {
   const service = config.services.find(({ id }) => id === permission.serviceId);
-  return `${subjectName(permission.subject, config)}: ${service?.name ?? permission.serviceId}`;
+  const label = `${subjectName(permission.subject, config)}: ${service?.name ?? permission.serviceId}`;
+  const interval = formatPermissionInterval(permission);
+  return interval ? `${label} (${interval})` : label;
 };
 
 const toSubject = (value: string): Subject | null => {
@@ -26,9 +29,17 @@ const toSubject = (value: string): Subject | null => {
   return (type === "user" || type === "group") && id ? { type, id } : null;
 };
 
+const grantMessages: Record<GrantResult, string> = {
+  granted: "Разрешение выдано",
+  exists: "Это разрешение уже выдано",
+  "invalid-interval": "Проверьте срок разрешения. Укажите обе даты и окончание позже начала.",
+};
+
 export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
   const [subjectValue, setSubjectValue] = useState("");
   const [serviceId, setServiceId] = useState("");
+  const [startsAt, setStartsAt] = useState("");
+  const [expiresAt, setExpiresAt] = useState("");
   const [message, setMessage] = useState("");
 
   const subject = toSubject(subjectValue);
@@ -37,9 +48,7 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
     if (!subject || !serviceId) {
       return;
     }
-    setMessage(
-      onGrant(subject, serviceId) === "exists" ? "Это разрешение уже выдано" : "Разрешение выдано",
-    );
+    setMessage(grantMessages[onGrant(subject, serviceId, { startsAt, expiresAt })]);
   };
 
   return (
@@ -48,6 +57,9 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
         <Title order={2} size="h3">
           Разрешения
         </Title>
+        <Text size="sm" c="dimmed">
+          Сроки указаны в часовом поясе браузера
+        </Text>
         {config.permissions.map((permission) => (
           <Group
             key={permission.id}
@@ -89,6 +101,20 @@ export const PermissionsPanel = ({ config, onGrant, onRevoke }: Props) => {
               { value: "", label: "Не выбран" },
               ...config.services.map((service) => ({ value: service.id, label: service.name })),
             ]}
+          />
+          <TextInput
+            label="Начало доступа"
+            type="datetime-local"
+            data-testid="permission-starts-at"
+            value={startsAt}
+            onChange={(event) => setStartsAt(event.currentTarget.value)}
+          />
+          <TextInput
+            label="Окончание доступа"
+            type="datetime-local"
+            data-testid="permission-expires-at"
+            value={expiresAt}
+            onChange={(event) => setExpiresAt(event.currentTarget.value)}
           />
           <Button data-testid="permission-add" disabled={!subject || !serviceId} onClick={grant}>
             Выдать
