@@ -1,6 +1,6 @@
 import { Button, Group, NativeSelect, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
-import { formatPermissionDate, formatPermissionInterval } from "../app";
+import { formatPermissionDate, formatPermissionInterval, hasPermissionSubject } from "../app";
 import type { Config, GrantResult, LocalInterval, Permission, RevokeResult, Subject } from "../app";
 
 type Props = {
@@ -26,13 +26,16 @@ const describePermission = (permission: Permission, config: Config): string => {
 };
 
 const toSubject = (value: string): Subject | null => {
-  const [type, id] = value.split(":");
+  const separator = value.indexOf(":");
+  const type = value.slice(0, separator);
+  const id = value.slice(separator + 1);
   return (type === "user" || type === "group") && id ? { type, id } : null;
 };
 
 const grantMessages: Record<GrantResult, string> = {
   granted: "Разрешение выдано",
   exists: "Это разрешение уже выдано",
+  "invalid-target": "Выберите получателя и сервис из текущей конфигурации.",
   "invalid-interval": "Проверьте срок разрешения. Укажите обе даты и окончание позже начала.",
 };
 
@@ -53,9 +56,17 @@ export const PermissionsPanel = ({ config, onGrant, onRemove, onRevoke }: Props)
   const [message, setMessage] = useState("");
 
   const subject = toSubject(subjectValue);
+  const validSubject = subject !== null && hasPermissionSubject(config, subject);
+  const validService = config.services.some(({ id }) => id === serviceId);
+  if (subjectValue && !validSubject) {
+    setSubjectValue("");
+  }
+  if (serviceId && !validService) {
+    setServiceId("");
+  }
 
   const grant = () => {
-    if (!subject || !serviceId) {
+    if (!subject || !validSubject || !validService) {
       return;
     }
     setMessage(grantMessages[onGrant(subject, serviceId, { startsAt, expiresAt })]);
@@ -153,7 +164,11 @@ export const PermissionsPanel = ({ config, onGrant, onRemove, onRevoke }: Props)
             value={expiresAt}
             onChange={(event) => setExpiresAt(event.currentTarget.value)}
           />
-          <Button data-testid="permission-add" disabled={!subject || !serviceId} onClick={grant}>
+          <Button
+            data-testid="permission-add"
+            disabled={!validSubject || !validService}
+            onClick={grant}
+          >
             Выдать
           </Button>
         </Group>

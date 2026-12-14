@@ -3,7 +3,7 @@ import { act, fireEvent, render, renderHook, screen, within } from "@testing-lib
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { useSimulator } from "../app";
-import type { Config, Permission } from "../app";
+import type { Config } from "../app";
 import { exportConfig } from "../app/config-file";
 import { seedConfig } from "../app/seed";
 import { STORAGE_KEY } from "../app/storage";
@@ -398,6 +398,14 @@ it("обновляет предпросмотр после отзыва, а от
   expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
   expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
   const afterRevoke = { access: accessSnapshot(), file: exported(), storage: storageSnapshot() };
+  const expectedRevocation = new Date("2026-03-06T15:00").toISOString();
+  const expectSavedRevocation = () => {
+    for (const json of [exported(), localStorage.getItem(STORAGE_KEY)!]) {
+      const current = JSON.parse(json) as Config;
+      expect(current.permissions.find(({ id }) => id === "p6")?.revokedAt).toBe(expectedRevocation);
+    }
+  };
+  expectSavedRevocation();
 
   await click("import-cancel");
   noPreview();
@@ -405,57 +413,118 @@ it("обновляет предпросмотр после отзыва, а от
   expect(accessSnapshot()).toEqual(afterRevoke.access);
   expect(exported()).toBe(afterRevoke.file);
   expect(storageSnapshot()).toEqual(afterRevoke.storage);
+  expectSavedRevocation();
   expect(sessionStorage.length).toBe(0);
 });
 
-it("требует подтвердить обновлённый результат со снятием новой выдачи", async () => {
+it("отклоняет устаревшее подтверждение и применяет только обновлённый результат", async () => {
   renderApp();
-  await upload(exported());
+  const initial = exported();
+  await upload(initial);
   expect(await screen.findByTestId("import-preview-empty")).toBeVisible();
 
-  await grantVera();
+  const events = userEvent.setup();
+  await events.selectOptions(screen.getByTestId("permission-subject-select"), "user:vera");
+  await events.selectOptions(screen.getByTestId("permission-service-select"), "ledger");
+  const grant = screen.getByTestId("permission-add");
+  const staleConfirm = screen.getByTestId("import-confirm");
+  act(() => {
+    fireEvent.click(grant);
+    expect(screen.queryByTestId("permission-item-p6")).not.toBeInTheDocument();
+    fireEvent.click(staleConfirm);
+  });
+
+  expect(screen.getByTestId("permission-item-p6")).toBeVisible();
+  expect(JSON.parse(exported()).permissions.map(({ id }: { id: string }) => id)).toContain("p6");
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(exported());
+  expect(screen.queryByTestId("import-status")).not.toBeInTheDocument();
   expect(screen.getByTestId("import-preview-updated")).toHaveTextContent("Предпросмотр обновлён.");
   expect(screen.getByTestId("import-preview-removed-p6")).toBeVisible();
   expect(screen.getByTestId("import-confirm")).toBeEnabled();
-  expect(screen.queryByTestId("import-status")).not.toBeInTheDocument();
 
   await click("import-confirm");
-  expect(screen.queryByTestId("permission-remove-p6")).not.toBeInTheDocument();
-  expect(screen.getByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+  expect(screen.queryByTestId("permission-item-p6")).not.toBeInTheDocument();
+  expect(screen.getByTestId("import-status").textContent).toBe("Конфигурация заменена");
+  expect(exported()).toBe(initial);
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(initial);
 });
 
-it("не применяет нажатие, пришедшее до отображения обновлённой конфигурации", async () => {
+it("сбрасывает исчезнувшие получателя и сервис в форме выдачи после подтверждения", async () => {
+  renderApp();
+  const events = userEvent.setup();
+  const assignee = screen.getByTestId("permission-subject-select");
+  const service = screen.getByTestId("permission-service-select");
+  const grant = screen.getByTestId("permission-add");
+  await events.selectOptions(assignee, "user:vera");
+  await events.selectOptions(service, "ledger");
+  expect(grant).toBeEnabled();
+
+  const incoming = {
+    ...seedConfig,
+    users: seedConfig.users.filter(({ id }) => id !== "vera"),
+    services: seedConfig.services.filter(({ id }) => id !== "ledger"),
+    permissions: seedConfig.permissions.filter(({ serviceId }) => serviceId !== "ledger"),
+  };
+  await upload(exportConfig(incoming));
+  await screen.findByTestId("import-preview");
+  expect(grant).toBeEnabled();
+  await click("import-confirm");
+
+  expect(assignee).toHaveValue("");
+  expect(service).toHaveValue("");
+  expect(grant).toBeDisabled();
+  await events.click(grant);
+  expect(exported()).toBe(exportConfig(incoming));
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(exported());
+});
+
+it("не сохраняет выдачу для исчезнувших получателя или сервиса", () => {
   const { result } = renderHook(useSimulator);
-  await act(async () => {
-    await result.current.configImport.chooseFile(
-      new File([exportConfig(seedConfig)], "config.json", { type: "application/json" }),
-    );
-  });
-  expect(result.current.configImport.view.status).toBe("preview");
-
-  act(() => {
-    const { configImport, grantPermission } = result.current;
-    expect(
-      grantPermission({ type: "user", id: "vera" }, "ledger", { startsAt: "", expiresAt: "" }),
-    ).toBe("granted");
-    configImport.confirm();
-  });
-
-  const last = result.current;
-  const isNewPermission = (item: Permission) => item.id === "p6";
-  expect(last.config.permissions.some(isNewPermission)).toBe(true);
-  expect(JSON.parse(last.exportJson()).permissions.some(isNewPermission)).toBe(true);
-  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).permissions.some(isNewPermission)).toBe(
-    true,
+  const noInterval = { startsAt: "", expiresAt: "" };
+  expect(
+    result.current.grantPermission({ type: "user", id: "missing" }, "ledger", noInterval),
+  ).toBe("invalid-target");
+  expect(result.current.grantPermission({ type: "user", id: "vera" }, "missing", noInterval)).toBe(
+    "invalid-target",
   );
-  expect(last.configImport.view).toMatchObject({
-    status: "preview",
-    updated: true,
-    preview: { permissions: [expect.objectContaining({ kind: "removed", id: "p6" })] },
-  });
-  act(() => last.configImport.confirm());
-  expect(result.current.config.permissions.some(isNewPermission)).toBe(false);
-  expect(result.current.configImport.view.status).toBe("applied");
+  expect(result.current.config).toEqual(seedConfig);
+  expect(storageSnapshot()).toEqual([]);
+});
+
+it("различает два локально одинаковых момента отзыва при переводе часов", async () => {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  try {
+    const permission = {
+      id: "p6",
+      subject: { type: "user" as const, id: "vera" },
+      serviceId: "ledger",
+      startsAt: "2026-10-25T00:00:00.000Z",
+      expiresAt: "2026-10-25T02:00:00.000Z",
+      revokedAt: "2026-10-25T01:30:00.000Z",
+    };
+    localStorage.setItem(
+      STORAGE_KEY,
+      exportConfig({
+        ...seedConfig,
+        permissions: [...seedConfig.permissions, permission],
+      }),
+    );
+    renderApp();
+    await upload(
+      exportConfig({
+        ...seedConfig,
+        permissions: [
+          ...seedConfig.permissions,
+          { ...permission, revokedAt: "2026-10-25T00:30:00.000Z" },
+        ],
+      }),
+    );
+    expect(await screen.findByTestId("import-preview-changed-p6")).toHaveTextContent(
+      /отозвано с 2026-10-25 02:30 UTC\+01:00.*→.*отозвано с 2026-10-25 02:30 UTC\+02:00/,
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it("позволяет подтвердить импорт при недоступном хранилище вкладки", async () => {
@@ -491,14 +560,17 @@ it("повторно принимает снимок срока и отзыва 
   const original = exported();
   const startsAt = new Date("2026-03-06T09:00").toISOString();
   const expiresAt = new Date("2026-03-06T18:00").toISOString();
+  const expectOriginalGrant = () => {
+    expect(screen.getByTestId("evaluation-time")).toHaveValue("2026-03-06T16:00");
+    expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+    const sources = [...screen.getByTestId("access-sources").querySelectorAll("li")];
+    expect(sources.map((source) => source.dataset.permissionId)).toEqual(["p6"]);
+    expect(JSON.parse(exported()).permissions[5]).toMatchObject({ id: "p6", startsAt, expiresAt });
+  };
+  expectOriginalGrant();
   await upload(original);
   await click("import-confirm");
-  expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
-  expect(screen.getByTestId("access-sources").querySelector("li")).toHaveAttribute(
-    "data-permission-id",
-    "p6",
-  );
-  expect(JSON.parse(exported()).permissions[5]).toMatchObject({ startsAt, expiresAt });
+  expectOriginalGrant();
 
   const withStartRevoked = JSON.parse(original) as Config;
   withStartRevoked.permissions[5] = {
@@ -531,6 +603,11 @@ it("отклоняет недопустимые отзывы, сохраняя �
     [5, new Date("2026-03-06T18:01").toISOString()],
     [0, new Date("2026-03-06T15:00").toISOString()],
     [5, "invalid"],
+    [5, null],
+    [5, 15],
+    [5, "2026-02-31T12:00:00.000Z"],
+    [5, "2026-03-06T15:00"],
+    [5, new Date("2026-03-06T15:00:02").toISOString()],
   ] as const) {
     const file = JSON.parse(original);
     file.permissions[index].revokedAt = revokedAt;

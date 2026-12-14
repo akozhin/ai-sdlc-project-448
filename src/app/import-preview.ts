@@ -1,13 +1,9 @@
+import type { Difference, ImportPreview } from "./index";
 import type { Config, User } from "../domain/model";
 import { preserveImportedRevocations, samePermissionGrant } from "./permissions";
 
 type Entity = { id: string };
 type Named = Entity & { name: string };
-
-export type Difference<T> =
-  | { kind: "added"; id: string; after: T }
-  | { kind: "removed"; id: string; before: T }
-  | { kind: "changed"; id: string; before: T; after: T };
 
 const differences = <T extends Entity>(
   current: T[],
@@ -46,7 +42,7 @@ const sameUser = (before: User, after: User) => {
   );
 };
 
-export const buildImportPreview = (current: Config, imported: Config) => {
+export const buildImportPreview = (current: Config, imported: Config): ImportPreview => {
   const { config, preservedRevocationIds } = preserveImportedRevocations(current, imported);
   const keptIds = new Set(preservedRevocationIds);
   return {
@@ -62,5 +58,3 @@ export const buildImportPreview = (current: Config, imported: Config) => {
     services: differences(current.services, config.services, sameName),
   };
 };
-
-export type ImportPreview = ReturnType<typeof buildImportPreview>;

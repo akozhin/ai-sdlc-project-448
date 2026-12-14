@@ -2,24 +2,13 @@ import { useMemo, useRef, useState } from "react";
 import type { Config } from "../domain/model";
 import { parseConfigFile } from "./config-file";
 import { buildImportPreview } from "./import-preview";
-import type { ImportPreview } from "./import-preview";
+import type { ConfigImport } from "./index";
 
 type FileState =
   | { status: "idle" | "reading" }
   | { status: "preview"; request: number; file: Config; base: Config }
   | { status: "applied"; preservedRevocations: number }
   | { status: "error"; errors: string[] };
-
-type ImportView =
-  | Exclude<FileState, { status: "preview" }>
-  | { status: "preview"; preview: ImportPreview; updated: boolean };
-
-export type ConfigImport = {
-  view: ImportView;
-  chooseFile: (file: File) => Promise<void>;
-  confirm: () => void;
-  cancel: () => void;
-};
 
 export const useConfigImport = (
   config: Config,
@@ -28,7 +17,7 @@ export const useConfigImport = (
 ): ConfigImport => {
   const [state, setState] = useState<FileState>({ status: "idle" });
   const sequence = useRef(0);
-  const view = useMemo<ImportView>(
+  const view = useMemo<ConfigImport["view"]>(
     () =>
       state.status === "preview"
         ? {

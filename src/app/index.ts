@@ -3,16 +3,18 @@ import { evaluateAccess } from "../domain/access";
 import type { AccessAssessment } from "../domain/access";
 import type { Config, Subject } from "../domain/model";
 import { exportConfig } from "./config-file";
-import { addPermission, removePermission, revokeTemporaryPermission } from "./permissions";
+import {
+  addPermission,
+  hasPermissionSubject,
+  removePermission,
+  revokeTemporaryPermission,
+} from "./permissions";
 import type { EarlyRevokeResult } from "./permissions";
 import { loadConfig, loadPreviewSelection, saveConfig, savePreviewSelection } from "./storage";
 import { formatLocalMinute, parseLocalMinute, readLocalInterval } from "./time";
 
 import { useConfigImport } from "./use-config-import";
-import type { ConfigImport } from "./use-config-import";
-
-export type { Difference, ImportPreview } from "./import-preview";
-export type { ConfigImport } from "./use-config-import";
+export { hasPermissionSubject } from "./permissions";
 export { formatPermissionDate, formatPermissionInterval } from "./time";
 
 export type {
@@ -23,7 +25,34 @@ export type {
 } from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
 
-export type GrantResult = "granted" | "exists" | "invalid-interval";
+export type GrantResult = "granted" | "exists" | "invalid-interval" | "invalid-target";
+
+export type Difference<T> =
+  | { kind: "added"; id: string; after: T }
+  | { kind: "removed"; id: string; before: T }
+  | { kind: "changed"; id: string; before: T; after: T };
+
+export type ImportPreview = {
+  config: Config;
+  permissions: Difference<Config["permissions"][number]>[];
+  kept: Config["permissions"];
+  users: Difference<Config["users"][number]>[];
+  groups: Difference<Config["groups"][number]>[];
+  services: Difference<Config["services"][number]>[];
+};
+
+type ImportView =
+  | { status: "idle" | "reading" }
+  | { status: "preview"; preview: ImportPreview; updated: boolean }
+  | { status: "error"; errors: string[] }
+  | { status: "applied"; preservedRevocations: number };
+
+export type ConfigImport = {
+  view: ImportView;
+  chooseFile: (file: File) => Promise<void>;
+  confirm: () => void;
+  cancel: () => void;
+};
 export type RevokeResult = EarlyRevokeResult["status"];
 export type LocalInterval = { startsAt: string; expiresAt: string };
 
@@ -123,6 +152,12 @@ export const useSimulator = (): Simulator => {
         return "invalid-interval";
       }
       const current = currentConfig.current;
+      if (
+        !hasPermissionSubject(current, subject) ||
+        !current.services.some(({ id }) => id === serviceId)
+      ) {
+        return "invalid-target";
+      }
       const next = addPermission(current, subject, serviceId, interval);
       if (next === current) {
         return "exists";

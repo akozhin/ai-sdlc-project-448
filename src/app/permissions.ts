@@ -5,6 +5,11 @@ import { parseLocalMinute } from "./time";
 const sameSubject = (left: Subject, right: Subject): boolean =>
   left.type === right.type && left.id === right.id;
 
+export const hasPermissionSubject = (config: Config, subject: Subject): boolean => {
+  const subjects = subject.type === "user" ? config.users : config.groups;
+  return subjects.some(({ id }) => id === subject.id);
+};
+
 export const samePermissionGrant = (left: Permission, right: Permission): boolean =>
   sameSubject(left.subject, right.subject) &&
   left.serviceId === right.serviceId &&

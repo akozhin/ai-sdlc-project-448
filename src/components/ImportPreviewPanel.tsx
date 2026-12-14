@@ -40,9 +40,9 @@ const describePermission = (config: Config, permission: Permission): string => {
   const { subject, serviceId, revokedAt } = permission;
   const assignee = subject.type === "group" ? config.groups : config.users;
   const label = subject.type === "group" ? "Группа" : "Сотрудник";
-  const interval = formatPermissionInterval(permission);
+  const interval = formatPermissionInterval(permission, true);
   const duration = interval ? `срок ${interval}` : "бессрочно";
-  const revocation = revokedAt ? `, отозвано с ${formatPermissionDate(revokedAt)}` : "";
+  const revocation = revokedAt ? `, отозвано с ${formatPermissionDate(revokedAt, true)}` : "";
   return `${label} ${nameFor(assignee, subject.id)} · ${nameFor(config.services, serviceId)} · ${duration}${revocation}`;
 };
 
