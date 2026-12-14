@@ -82,3 +82,32 @@ export const revokeTemporaryPermission = (
     },
   };
 };
+
+export const preserveImportedRevocations = (
+  current: Config,
+  imported: Config,
+): { config: Config; preservedRevocations: number } => {
+  const byId = new Map(current.permissions.map((permission) => [permission.id, permission]));
+  let preservedRevocations = 0;
+  const permissions = imported.permissions.map((permission) => {
+    const local = byId.get(permission.id);
+    if (
+      local?.revokedAt === undefined ||
+      permission.startsAt === undefined ||
+      !sameSubject(local.subject, permission.subject) ||
+      local.serviceId !== permission.serviceId ||
+      local.startsAt !== permission.startsAt ||
+      local.expiresAt !== permission.expiresAt ||
+      (permission.revokedAt !== undefined &&
+        Date.parse(permission.revokedAt) <= Date.parse(local.revokedAt))
+    ) {
+      return permission;
+    }
+
+    preservedRevocations += 1;
+    return { ...permission, revokedAt: local.revokedAt };
+  });
+
+  const config = preservedRevocations ? { ...imported, permissions } : imported;
+  return { config, preservedRevocations };
+};
