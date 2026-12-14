@@ -1,21 +1,15 @@
 import { Alert, Button, Group, List, Paper, Stack, Text, Title } from "@mantine/core";
-import { useState } from "react";
-import type { ImportResult } from "../app";
+import type { Config, ConfigImport } from "../app";
+import { ImportPreviewPanel } from "./ImportPreviewPanel";
 
 type Props = {
+  config: Config;
   exportJson: () => string;
-  onImport: (text: string) => ImportResult;
+  configImport: ConfigImport;
 };
 
-export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
-  const [result, setResult] = useState<ImportResult | null>(null);
-
-  const handleFile = async (file: File | undefined) => {
-    if (!file) {
-      return;
-    }
-    setResult(onImport(await file.text()));
-  };
+export const ConfigTransfer = ({ config, exportJson, configImport }: Props) => {
+  const { view, chooseFile, confirm, cancel } = configImport;
 
   return (
     <Paper withBorder p="md">
@@ -39,26 +33,38 @@ export const ConfigTransfer = ({ exportJson, onImport }: Props) => {
             aria-label="Импортировать конфигурацию"
             data-testid="import-input"
             onChange={(event) => {
-              void handleFile(event.currentTarget.files?.[0]);
+              const file = event.currentTarget.files?.[0];
+              if (file) {
+                void chooseFile(file);
+              }
               event.currentTarget.value = "";
             }}
           />
         </Group>
-        {result?.ok && (
+        {view.status === "preview" && (
+          <ImportPreviewPanel
+            current={config}
+            preview={view.preview}
+            updated={view.updated}
+            onConfirm={confirm}
+            onCancel={cancel}
+          />
+        )}
+        {view.status === "applied" && (
           <Text data-testid="import-status">
             Конфигурация заменена
-            {result.preservedRevocations > 0 &&
-              `. Сохранено локальных отзывов: ${result.preservedRevocations}`}
+            {view.preservedRevocations > 0 &&
+              `. Сохранено локальных отзывов: ${view.preservedRevocations}`}
           </Text>
         )}
-        {result && !result.ok && (
+        {view.status === "error" && (
           <Alert
             color="red"
             title="Файл не принят, конфигурация осталась прежней"
             data-testid="import-error"
           >
             <List>
-              {result.errors.map((error) => (
+              {view.errors.map((error) => (
                 <List.Item key={error}>{error}</List.Item>
               ))}
             </List>

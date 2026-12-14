@@ -34,14 +34,27 @@ export const readLocalInterval = (
     : null;
 };
 
-export const formatPermissionDate = (value: string): string =>
-  formatLocalMinute(new Date(value)).replace("T", " ");
+export const formatPermissionDate = (value: string, withOffset = false): string => {
+  const date = new Date(value);
+  const local = formatLocalMinute(date).replace("T", " ");
+  if (!withOffset) {
+    return local;
+  }
+  const offset = -date.getTimezoneOffset();
+  const absolute = Math.abs(offset);
+  const hours = String(Math.floor(absolute / 60)).padStart(2, "0");
+  const minutes = String(absolute % 60).padStart(2, "0");
+  return `${local} UTC${offset >= 0 ? "+" : "-"}${hours}:${minutes}`;
+};
 
-export const formatPermissionInterval = ({ startsAt, expiresAt }: Permission): string | null => {
+export const formatPermissionInterval = (
+  { startsAt, expiresAt }: Permission,
+  withOffset = false,
+): string | null => {
   if (startsAt === undefined) {
     return null;
   }
-  return `${formatPermissionDate(startsAt)} — ${formatPermissionDate(expiresAt)}`;
+  return `${formatPermissionDate(startsAt, withOffset)} — ${formatPermissionDate(expiresAt, withOffset)}`;
 };
 
 const parseUtcMinute = (value: unknown): Date | null => {

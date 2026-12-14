@@ -23,7 +23,12 @@ const pickAccess = async (user: string, service: string) => {
 
 const upload = async (text: string) => {
   const file = new File([text], "config.json", { type: "application/json" });
-  await userEvent.setup().upload(screen.getByTestId("import-input"), file);
+  const events = userEvent.setup();
+  await events.upload(screen.getByTestId("import-input"), file);
+  const result = await screen.findByTestId(/^(import-preview|import-error)$/);
+  if (result.dataset.testid === "import-preview") {
+    await events.click(within(result).getByTestId("import-confirm"));
+  }
 };
 
 const exportText = () => {
@@ -78,6 +83,7 @@ it("сохраняет отказ Вере в доступе к Учёту по�
   expect(localStorage.getItem(STORAGE_KEY)).toBe(exported);
   first.unmount();
   renderApp();
+  expect(exportText()).toBe(exported);
   await pickAccess("Вера Лисицына", "Учёт");
   setTime("evaluation-time", "16:00");
   expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
@@ -88,6 +94,10 @@ it("сохраняет отказ Вере в доступе к Учёту по�
   expect((await screen.findByTestId("import-status")).textContent).toBe("Конфигурация заменена");
   expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "active");
   expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+  expect(screen.getByTestId("access-sources").querySelector("li")).toHaveAttribute(
+    "data-permission-id",
+    "p6",
+  );
   expect(exportText()).toBe(saved);
   expect(JSON.parse(exportText()).permissions[5]).not.toHaveProperty("revokedAt");
 });
@@ -154,7 +164,9 @@ describe("импорт конфигурации", () => {
   it("заменяет конфигурацию целиком и сохраняет её в браузере", async () => {
     renderApp();
     await upload(exportConfig(imported));
-    await screen.findByTestId("import-status");
+    const status = await screen.findByTestId("import-status");
+    expect(status).toBeVisible();
+    expect(status.textContent).toBe("Конфигурация заменена");
 
     const items = screen.getAllByTestId(/^permission-item-/);
     expect(items).toHaveLength(1);
@@ -164,14 +176,18 @@ describe("импорт конфигурации", () => {
 
   it("отвергает некорректный файл, показывает причину и не меняет конфигурацию", async () => {
     renderApp();
-    const broken = JSON.parse(exportConfig(seedConfig));
+    const before = exportText();
+    const broken = JSON.parse(before);
     broken.permissions[0].serviceId = "vault";
     await upload(JSON.stringify(broken));
 
     expect(await screen.findByTestId("import-error")).toHaveTextContent(
       "permissions[0]: нет сервиса «vault»",
     );
-    expect(screen.getAllByTestId(/^permission-item-/)).toHaveLength(seedConfig.permissions.length);
+    expect(screen.getAllByTestId(/^permission-item-/).map((item) => item.dataset.testid)).toEqual(
+      seedConfig.permissions.map(({ id }) => `permission-item-${id}`),
+    );
+    expect(exportText()).toBe(before);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 
@@ -195,16 +211,25 @@ describe("импорт конфигурации", () => {
     await screen.findByTestId("import-status");
     const previous = localStorage.getItem(STORAGE_KEY);
     expect(previous).toBe(exportConfig(imported));
-    const broken = {
-      ...seedConfig,
-      permissions: [{ ...seedConfig.permissions[0], startsAt: "2026-03-01T06:00:00.000Z" }],
-    };
-
-    await upload(JSON.stringify({ version: 1, ...broken }));
-    expect(await screen.findByTestId("import-error")).toHaveTextContent("permissions[0]");
-    expect(screen.getAllByTestId(/^permission-item-/)).toHaveLength(1);
-    expect(screen.getByTestId("permission-item-p5")).toHaveTextContent("Поддержка");
-    expect(localStorage.getItem(STORAGE_KEY)).toBe(previous);
+    const before = exportText();
+    const start = "2026-03-01T06:00:00.000Z";
+    for (const interval of [
+      { startsAt: start },
+      { startsAt: "2026-02-31T06:00:00.000Z", expiresAt: "2026-03-01T16:00:00.000Z" },
+      { startsAt: start, expiresAt: start },
+      { startsAt: start, expiresAt: "2026-03-01T05:00:00.000Z" },
+    ]) {
+      const broken = {
+        ...seedConfig,
+        permissions: [{ ...seedConfig.permissions[0], ...interval }],
+      };
+      await upload(JSON.stringify({ version: 1, ...broken }));
+      expect(await screen.findByTestId("import-error")).toHaveTextContent("permissions[0]");
+      expect(screen.getAllByTestId(/^permission-item-/)).toHaveLength(1);
+      expect(screen.getByTestId("permission-item-p5")).toHaveTextContent("Поддержка");
+      expect(exportText()).toBe(before);
+      expect(localStorage.getItem(STORAGE_KEY)).toBe(previous);
+    }
   });
 
   it("после ошибки следующий корректный файл принимается и сообщение об ошибке уходит", async () => {
@@ -215,6 +240,8 @@ describe("импорт конфигурации", () => {
 
     await screen.findByTestId("import-status");
     expect(screen.queryByTestId("import-error")).not.toBeInTheDocument();
+    expect(exportText()).toBe(exportConfig(imported));
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(imported));
   });
 });
 
@@ -533,28 +560,32 @@ describe("перенос отозванного разрешения", () => {
 
       const href = screen.getByTestId("export-link").getAttribute("href") ?? "";
       const text = decodeURIComponent(href.slice(href.indexOf(",") + 1));
+      expect(JSON.parse(text)).toMatchObject({ version: 1 });
       expect(JSON.parse(text).permissions[5]).toEqual(grant);
       first.unmount();
       localStorage.removeItem(STORAGE_KEY);
 
       vi.stubEnv("TZ", "Asia/Yekaterinburg");
+      const expectImportedRevocation = async () => {
+        expect(screen.getByTestId("permission-item-p6")).toHaveTextContent(
+          "Отозвано с 2026-03-06 17:00",
+        );
+        expect(screen.queryByTestId("permission-revoke-p6")).not.toBeInTheDocument();
+        await pickAccess("Вера Лисицына", "Учёт");
+        setTime("evaluation-time", "16:59");
+        expect(screen.getByTestId("access-sources")).toHaveTextContent("Прямое разрешение");
+        setTime("evaluation-time", "17:00");
+        expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
+        expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+      };
       const second = renderApp();
       expect(screen.queryByTestId("permission-item-p6")).not.toBeInTheDocument();
       await upload(text);
       expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
+      await expectImportedRevocation();
       second.unmount();
       renderApp();
-
-      expect(screen.getByTestId("permission-item-p6")).toHaveTextContent(
-        "Отозвано с 2026-03-06 17:00",
-      );
-      expect(screen.queryByTestId("permission-revoke-p6")).not.toBeInTheDocument();
-      await pickAccess("Вера Лисицына", "Учёт");
-      setTime("evaluation-time", "16:59");
-      expect(screen.getByTestId("access-sources")).toHaveTextContent("Прямое разрешение");
-      setTime("evaluation-time", "17:00");
-      expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
-      expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
+      await expectImportedRevocation();
     } finally {
       vi.unstubAllEnvs();
     }
@@ -630,10 +661,17 @@ describe("сохранение отзывов при импорте", () => {
     expect(await status()).toHaveTextContent(retainedResult);
     expect(screen.getByTestId("user-select")).toHaveDisplayValue("Вера из проекта");
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
-    const rows = within(screen.getByTestId("access-sources")).getAllByRole("listitem");
-    expect(rows.map((row) => row.dataset.permissionId)).toEqual(["p7"]);
-    expect(rows[0]).toHaveTextContent("Проектная группа");
-    expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "revoked");
+    const sourceRows = () => within(screen.getByTestId("access-sources")).getAllByRole("listitem");
+    chooseMinute("evaluation-time", "14:59");
+    expect(sourceRows().map((row) => row.dataset.permissionId)).toEqual(["p6", "p7"]);
+    for (const minute of ["15:00", "16:00"]) {
+      chooseMinute("evaluation-time", minute);
+      expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+      const rows = sourceRows();
+      expect(rows.map((row) => row.dataset.permissionId)).toEqual(["p7"]);
+      expect(rows[0]).toHaveTextContent("Проектная группа");
+      expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "revoked");
+    }
     expect(localStorage.getItem(STORAGE_KEY)).toBe(
       exportConfig({
         ...editedFile,
@@ -784,8 +822,10 @@ describe("сохранение отзывов при импорте", () => {
     await events.click(screen.getByTestId("permission-revoke-p6"));
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
     finishRead(exportConfig(oldFile));
+    await events.click(await screen.findByTestId("import-confirm"));
 
-    expect(await status()).toHaveTextContent(retainedResult);
+    expect((await status()).textContent).toBe(retainedResult);
+    expect(screen.getByTestId("evaluation-time")).toHaveValue("2026-03-01T16:00");
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
     expect(screen.queryByTestId("access-sources")).not.toBeInTheDocument();
     const expected = exportConfig(withRevocation(15));

@@ -1,18 +1,20 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { evaluateAccess } from "../domain/access";
 import type { AccessAssessment } from "../domain/access";
 import type { Config, Subject } from "../domain/model";
-import { exportConfig, parseConfigFile } from "./config-file";
+import { exportConfig } from "./config-file";
 import {
   addPermission,
-  preserveImportedRevocations,
+  hasPermissionSubject,
   removePermission,
   revokeTemporaryPermission,
 } from "./permissions";
 import type { EarlyRevokeResult } from "./permissions";
-import { loadConfig, saveConfig } from "./storage";
+import { loadConfig, loadPreviewSelection, saveConfig, savePreviewSelection } from "./storage";
 import { formatLocalMinute, parseLocalMinute, readLocalInterval } from "./time";
 
+import { useConfigImport } from "./use-config-import";
+export { hasPermissionSubject } from "./permissions";
 export { formatPermissionDate, formatPermissionInterval } from "./time";
 
 export type {
@@ -23,12 +25,36 @@ export type {
 } from "../domain/access";
 export type { Config, Group, Permission, Service, Subject, User } from "../domain/model";
 
-export type GrantResult = "granted" | "exists" | "invalid-interval";
+export type GrantResult = "granted" | "exists" | "invalid-interval" | "invalid-target";
+
+export type Difference<T> =
+  | { kind: "added"; id: string; after: T }
+  | { kind: "removed"; id: string; before: T }
+  | { kind: "changed"; id: string; before: T; after: T };
+
+export type ImportPreview = {
+  config: Config;
+  permissions: Difference<Config["permissions"][number]>[];
+  kept: Config["permissions"];
+  users: Difference<Config["users"][number]>[];
+  groups: Difference<Config["groups"][number]>[];
+  services: Difference<Config["services"][number]>[];
+};
+
+type ImportView =
+  | { status: "idle" | "reading" }
+  | { status: "preview"; preview: ImportPreview; updated: boolean }
+  | { status: "error"; errors: string[] }
+  | { status: "applied"; preservedRevocations: number };
+
+export type ConfigImport = {
+  view: ImportView;
+  chooseFile: (file: File) => Promise<void>;
+  confirm: () => void;
+  cancel: () => void;
+};
 export type RevokeResult = EarlyRevokeResult["status"];
 export type LocalInterval = { startsAt: string; expiresAt: string };
-export type ImportResult =
-  | { ok: true; preservedRevocations: number }
-  | { ok: false; errors: string[] };
 
 export type Simulator = {
   config: Config;
@@ -47,8 +73,7 @@ export type Simulator = {
   revokePermission: (permissionId: string, localMinute: string) => RevokeResult;
   /** Текст файла экспорта для текущей конфигурации. */
   exportJson: () => string;
-  /** Проверяет весь файл и применяет его с учётом более ранних локальных отзывов. */
-  importJson: (text: string) => ImportResult;
+  configImport: ConfigImport;
 };
 
 const usersInGroup = (config: Config, groupId: string): Config["users"] =>
@@ -59,20 +84,48 @@ const selectionForGroup = (config: Config, groupId: string, userId: string) => (
   userId: usersInGroup(config, groupId).some(({ id }) => id === userId) ? userId : "",
 });
 
+type Selection = { groupId: string; userId: string; serviceId: string };
+
+const validSelection = (config: Config, { groupId, userId, serviceId }: Selection): Selection => ({
+  ...selectionForGroup(
+    config,
+    config.groups.some(({ id }) => id === groupId) ? groupId : "",
+    userId,
+  ),
+  serviceId: config.services.some(({ id }) => id === serviceId) ? serviceId : "",
+});
+
 // Слой приложения единственный отдаёт компонентам конфигурацию и результат расчёта и единственный
 // обращается к хранилищу браузера. Момент расчёта берётся здесь, модуль расчёта часы не читает.
 export const useSimulator = (): Simulator => {
   const [config, setConfig] = useState<Config>(() => loadConfig(window.localStorage));
   // Чтение файла может завершиться после других действий пользователя.
   const currentConfig = useRef(config);
-  const [evaluationTime, setEvaluationTime] = useState(() => formatLocalMinute(new Date()));
-  const [selection, setSelection] = useState({ groupId: "", userId: "", serviceId: "" });
+  const [restored] = useState(loadPreviewSelection);
+  const [evaluationTime, setEvaluationTime] = useState(() => {
+    const minute = restored?.evaluationTime;
+    return minute === "" || (minute !== undefined && parseLocalMinute(minute))
+      ? minute
+      : formatLocalMinute(new Date());
+  });
+  const [selection, setSelection] = useState(() =>
+    restored ? validSelection(config, restored) : { groupId: "", userId: "", serviceId: "" },
+  );
 
   const replace = (next: Config): void => {
     currentConfig.current = next;
     setConfig(next);
     saveConfig(window.localStorage, next);
   };
+
+  const configImport = useConfigImport(config, currentConfig, (next) => {
+    setSelection((selected) => validSelection(next, selected));
+    replace(next);
+  });
+  const previewOpen = configImport.view.status === "preview";
+  useEffect(() => {
+    savePreviewSelection(previewOpen ? { ...selection, evaluationTime } : null);
+  }, [previewOpen, selection, evaluationTime]);
 
   return {
     config,
@@ -99,6 +152,12 @@ export const useSimulator = (): Simulator => {
         return "invalid-interval";
       }
       const current = currentConfig.current;
+      if (
+        !hasPermissionSubject(current, subject) ||
+        !current.services.some(({ id }) => id === serviceId)
+      ) {
+        return "invalid-target";
+      }
       const next = addPermission(current, subject, serviceId, interval);
       if (next === current) {
         return "exists";
@@ -120,22 +179,6 @@ export const useSimulator = (): Simulator => {
       return result.status;
     },
     exportJson: () => exportConfig(config),
-    importJson: (text) => {
-      const result = parseConfigFile(text);
-      if (!result.ok) {
-        return result;
-      }
-      const { config: next, preservedRevocations } = preserveImportedRevocations(
-        currentConfig.current,
-        result.config,
-      );
-      setSelection(({ groupId, userId, serviceId }) => {
-        const nextGroupId = next.groups.some(({ id }) => id === groupId) ? groupId : "";
-        const nextServiceId = next.services.some(({ id }) => id === serviceId) ? serviceId : "";
-        return { ...selectionForGroup(next, nextGroupId, userId), serviceId: nextServiceId };
-      });
-      replace(next);
-      return { ok: true, preservedRevocations };
-    },
+    configImport,
   };
 };
