@@ -43,7 +43,7 @@ export const App = () => {
     removePermission,
     revokePermission,
     exportJson,
-    importJson,
+    configImport,
   } = useSimulator();
 
   const hasSelection = Boolean(userId && serviceId);
@@ -145,7 +145,7 @@ export const App = () => {
           onRemove={removePermission}
           onRevoke={revokePermission}
         />
-        <ConfigTransfer exportJson={exportJson} onImport={importJson} />
+        <ConfigTransfer config={config} exportJson={exportJson} configImport={configImport} />
       </Stack>
     </Container>
   );

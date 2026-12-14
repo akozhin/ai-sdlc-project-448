@@ -5,6 +5,12 @@ import { parseLocalMinute } from "./time";
 const sameSubject = (left: Subject, right: Subject): boolean =>
   left.type === right.type && left.id === right.id;
 
+export const samePermissionGrant = (left: Permission, right: Permission): boolean =>
+  sameSubject(left.subject, right.subject) &&
+  left.serviceId === right.serviceId &&
+  left.startsAt === right.startsAt &&
+  left.expiresAt === right.expiresAt;
+
 const nextPermissionId = (config: Config): string => {
   const taken = new Set(config.permissions.map(({ id }) => id));
   let number = config.permissions.length + 1;
@@ -86,28 +92,25 @@ export const revokeTemporaryPermission = (
 export const preserveImportedRevocations = (
   current: Config,
   imported: Config,
-): { config: Config; preservedRevocations: number } => {
+): { config: Config; preservedRevocationIds: string[] } => {
   const byId = new Map(current.permissions.map((permission) => [permission.id, permission]));
-  let preservedRevocations = 0;
+  const preservedRevocationIds: string[] = [];
   const permissions = imported.permissions.map((permission) => {
     const local = byId.get(permission.id);
     if (
       local?.revokedAt === undefined ||
       permission.startsAt === undefined ||
-      !sameSubject(local.subject, permission.subject) ||
-      local.serviceId !== permission.serviceId ||
-      local.startsAt !== permission.startsAt ||
-      local.expiresAt !== permission.expiresAt ||
+      !samePermissionGrant(local, permission) ||
       (permission.revokedAt !== undefined &&
         Date.parse(permission.revokedAt) <= Date.parse(local.revokedAt))
     ) {
       return permission;
     }
 
-    preservedRevocations += 1;
+    preservedRevocationIds.push(permission.id);
     return { ...permission, revokedAt: local.revokedAt };
   });
 
-  const config = preservedRevocations ? { ...imported, permissions } : imported;
-  return { config, preservedRevocations };
+  const config = preservedRevocationIds.length > 0 ? { ...imported, permissions } : imported;
+  return { config, preservedRevocationIds };
 };

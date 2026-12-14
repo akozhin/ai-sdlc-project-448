@@ -23,7 +23,12 @@ const pickAccess = async (user: string, service: string) => {
 
 const upload = async (text: string) => {
   const file = new File([text], "config.json", { type: "application/json" });
-  await userEvent.setup().upload(screen.getByTestId("import-input"), file);
+  const events = userEvent.setup();
+  await events.upload(screen.getByTestId("import-input"), file);
+  const result = await screen.findByTestId(/^(import-preview|import-error)$/);
+  if (result.dataset.testid === "import-preview") {
+    await events.click(within(result).getByTestId("import-confirm"));
+  }
 };
 
 const exportText = () => {
@@ -78,6 +83,7 @@ it("сохраняет отказ Вере в доступе к Учёту по�
   expect(localStorage.getItem(STORAGE_KEY)).toBe(exported);
   first.unmount();
   renderApp();
+  expect(exportText()).toBe(exported);
   await pickAccess("Вера Лисицына", "Учёт");
   setTime("evaluation-time", "16:00");
   expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
@@ -88,6 +94,10 @@ it("сохраняет отказ Вере в доступе к Учёту по�
   expect((await screen.findByTestId("import-status")).textContent).toBe("Конфигурация заменена");
   expect(screen.getByTestId("explanation-item-p6")).toHaveAttribute("data-status", "active");
   expect(screen.getByTestId("access-result")).toHaveTextContent("Доступ есть");
+  expect(screen.getByTestId("access-sources").querySelector("li")).toHaveAttribute(
+    "data-permission-id",
+    "p6",
+  );
   expect(exportText()).toBe(saved);
   expect(JSON.parse(exportText()).permissions[5]).not.toHaveProperty("revokedAt");
 });
@@ -215,6 +225,8 @@ describe("импорт конфигурации", () => {
 
     await screen.findByTestId("import-status");
     expect(screen.queryByTestId("import-error")).not.toBeInTheDocument();
+    expect(exportText()).toBe(exportConfig(imported));
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(exportConfig(imported));
   });
 });
 
@@ -533,6 +545,7 @@ describe("перенос отозванного разрешения", () => {
 
       const href = screen.getByTestId("export-link").getAttribute("href") ?? "";
       const text = decodeURIComponent(href.slice(href.indexOf(",") + 1));
+      expect(JSON.parse(text)).toMatchObject({ version: 1 });
       expect(JSON.parse(text).permissions[5]).toEqual(grant);
       first.unmount();
       localStorage.removeItem(STORAGE_KEY);
@@ -784,6 +797,7 @@ describe("сохранение отзывов при импорте", () => {
     await events.click(screen.getByTestId("permission-revoke-p6"));
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");
     finishRead(exportConfig(oldFile));
+    await events.click(await screen.findByTestId("import-confirm"));
 
     expect(await status()).toHaveTextContent(retainedResult);
     expect(screen.getByTestId("access-result")).toHaveTextContent("Доступа нет");

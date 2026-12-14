@@ -134,6 +134,7 @@ describe("фильтр сотрудников", () => {
       type: "application/json",
     });
     await events.upload(screen.getByTestId("import-input"), file);
+    await events.click(await screen.findByTestId("import-confirm"));
     await screen.findByTestId("import-status");
 
     expect(
@@ -304,6 +305,7 @@ describe("экран объяснения доступа", () => {
         type: "application/json",
       }),
     );
+    await events.click(await screen.findByTestId("import-confirm"));
     await screen.findByTestId("import-status");
     await events.selectOptions(screen.getByTestId("group-filter"), "Бухгалтерия");
     await pick("Анна Белова", "Учёт");
@@ -338,6 +340,7 @@ describe("экран объяснения доступа", () => {
     const load = async (config: Config) => {
       const file = new File([exportConfig(config)], "config.json", { type: "application/json" });
       await events.upload(screen.getByTestId("import-input"), file);
+      await events.click(await screen.findByTestId("import-confirm"));
       expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
     };
 
@@ -370,6 +373,7 @@ describe("экран объяснения доступа", () => {
       type: "application/json",
     });
     await events.upload(screen.getByTestId("import-input"), previous);
+    await events.click(await screen.findByTestId("import-confirm"));
     expect(await screen.findByTestId("import-status")).toHaveTextContent("Конфигурация заменена");
     await pick("Анна Белова", "Учёт");
     for (const value of ["2020-01-01T08:59", "2040-12-31T18:00"]) {
